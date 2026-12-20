@@ -199,7 +199,7 @@ class WordGameService {
 
       case 'NOUN':
         return cards.filter((c) => {
-          return (c.partOfSpeech || '').toUpperCase() === 'NOUN';
+          return (c.partOfSpeech || '').toUpperCase() === 'NOUN' && Boolean(this._resolvePluralForCard(c));
         });
 
       case 'ADJECTIVE':
@@ -249,20 +249,20 @@ class WordGameService {
         });
       }
       const extraMatching = allSources.filter((c) => {
-        if (gameType === 'ARTICLE') {
+        if (normType === 'ARTICLE') {
           return (c.partOfSpeech || '').toUpperCase() === 'NOUN' && ['der', 'die', 'das'].includes((c.article || '').toLowerCase());
         }
-        if (gameType === 'VERB' || gameType === 'REFLEXIV_TRENNBAR') {
+        if (normType === 'VERB' || normType === 'REFLEXIV_TRENNBAR') {
           return (c.partOfSpeech || '').toUpperCase() === 'VERB';
         }
-        if (gameType === 'NOUN') {
-          return (c.partOfSpeech || '').toUpperCase() === 'NOUN';
+        if (normType === 'NOUN') {
+          return (c.partOfSpeech || '').toUpperCase() === 'NOUN' && Boolean(this._resolvePluralForCard(c));
         }
-        if (gameType === 'ADJECTIVE') {
+        if (normType === 'ADJECTIVE') {
           const pos = (c.partOfSpeech || '').toUpperCase();
           return pos === 'ADJECTIVE' || pos === 'ADJ';
         }
-        if (gameType === 'PHRASE') {
+        if (normType === 'PHRASE') {
           return (c.partOfSpeech || '').toUpperCase() === 'PHRASE' || (c.germanWord || '').includes(' ');
         }
         return Boolean(c.meaningsTr);
@@ -344,33 +344,216 @@ class WordGameService {
     };
   }
 
-  generateVerbQuestion(card) {
-    // 1. Partizip II sorusu
-    if (card.partizipZwei) {
-      const correctPartizip = `${card.hilfsverb || 'hat'} ${card.partizipZwei}`.trim();
-      const allOtherPartizips = this.poolCards
-        .filter((c) => c.id !== card.id && c.partizipZwei)
-        .map((c) => `${c.hilfsverb || 'hat'} ${c.partizipZwei}`.trim())
-        .filter((p) => p !== correctPartizip);
+  _resolvePluralForCard(card) {
+    if (!card) return '';
+    const invalidRe = /^(-|—|–|yok|none|n\/a|kein\w*\s*plural|nur\s*singular|sg\.?|singular)$/i;
+    const cleanPlural = (raw) => {
+      const stripped = String(raw || '').replace(/\([^)]*\)/g, '').trim();
+      if (!stripped || invalidRe.test(stripped)) return '';
+      return stripped;
+    };
 
-      const uniqueOthers = [...new Set(allOtherPartizips)].sort(() => 0.5 - Math.random()).slice(0, 3);
-      if (uniqueOthers.length >= 2) {
-        const options = [...uniqueOthers, correctPartizip].sort(() => 0.5 - Math.random());
-        return {
-          card,
-          prompt: 'Bu fiilin Partizip II (Perfekt) hali nedir?',
-          subject: card.germanWord,
-          subprompt: card.meaningsTr || card.meaningsEn || '',
-          options,
-          correctIndex: options.indexOf(correctPartizip),
-          explanation: `Perfekt: ${correctPartizip}${card.praeteritum ? ` • Präteritum: ${card.praeteritum}` : ''}`,
-          audioWord: card.germanWord
-        };
+    const direct = cleanPlural(card.pluralForm);
+    if (direct) return direct;
+
+    const cleanWord = String(card.germanWord || '').replace(/^(der|die|das)\s+/i, '').trim();
+    if (cleanWord && typeof window !== 'undefined' && window.DictionaryService && typeof window.DictionaryService.findOfflineEntry === 'function') {
+      const entry = window.DictionaryService.findOfflineEntry(cleanWord);
+      const fromDict = cleanPlural(entry?.pluralForm);
+      if (fromDict) return fromDict;
+    }
+    return '';
+  }
+
+  _resolveVerbForms(card) {
+    if (!card || !card.germanWord) return null;
+    const raw = String(card.germanWord || '').trim();
+    const cleanField = (v) => {
+      const s = String(v || '').trim();
+      return (!s || s === '-' || s === '—' || s === '–') ? '' : s;
+    };
+
+    let praesens = cleanField(card.praesens);
+    let praeteritum = cleanField(card.praeteritum);
+    let partizipZwei = cleanField(card.partizipZwei);
+    let hilfsverb = cleanField(card.hilfsverb);
+    let isReflexive = Boolean(card.isReflexive) || /^sich\s+/i.test(raw) || /\s+sich$/i.test(raw);
+
+    if ((!praesens || !praeteritum || !partizipZwei || !hilfsverb) && typeof window !== 'undefined' && window.GermanVerbHelper && typeof window.GermanVerbHelper.conjugate === 'function') {
+      const conj = window.GermanVerbHelper.conjugate(raw);
+      if (conj) {
+        if (!praesens) praesens = cleanField(conj.praesens);
+        if (!praeteritum) praeteritum = cleanField(conj.praeteritum);
+        if (!partizipZwei) partizipZwei = cleanField(conj.partizipZwei);
+        if (!hilfsverb) hilfsverb = cleanField(conj.hilfsverb);
+        if (conj.isReflexive) isReflexive = true;
       }
     }
 
-    // 2. Anlam sorusu
-    return this.generateMeaningQuestion(card, 'Bu fiilin Türkçe karşılığı nedir?');
+    if (partizipZwei) {
+      const auxMatch = partizipZwei.match(/^(hat|ist)\s+(.+)$/i);
+      if (auxMatch) {
+        if (!hilfsverb) hilfsverb = auxMatch[1].toLowerCase();
+        partizipZwei = auxMatch[2].trim();
+      }
+    }
+
+    if (!hilfsverb) hilfsverb = 'hat';
+    if (!praesens && !praeteritum && !partizipZwei) return null;
+
+    return { praesens, praeteritum, partizipZwei, hilfsverb, isReflexive };
+  }
+
+  normalizeTypedAnswer(raw, opts = {}) {
+    let text = String(raw || '')
+      .trim()
+      .replace(/[’'`]/g, "'")
+      .replace(/[.!?]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+
+    if (opts.stripDiePrefix) {
+      text = text.replace(/^die\s+/, '').trim();
+    }
+    if (opts.stripSubjectPronoun) {
+      text = text.replace(/^(er\/sie\/es|er|sie|es)\s+/, '').trim();
+    }
+    return text;
+  }
+
+  generateVerbQuestion(card) {
+    const forms = this._resolveVerbForms(card);
+    if (!forms) {
+      return this.generateMeaningQuestion(card, 'Bu fiilin Türkçe karşılığı nedir?');
+    }
+
+    const buildSimpleTense = (rawForm) => {
+      const parts = String(rawForm || '').split(/[,;/|]/).map((s) => s.trim()).filter(Boolean);
+      if (parts.length === 0) return null;
+      const accepted = new Set();
+      let display = '';
+
+      for (const part of parts) {
+        const clean = part.replace(/\s+/g, ' ').trim();
+        if (!clean) continue;
+        if (forms.isReflexive) {
+          if (/\bsich\b/i.test(clean)) {
+            if (!display) display = clean;
+            accepted.add(this.normalizeTypedAnswer(clean, { stripSubjectPronoun: true }));
+            const withoutSich = clean.replace(/\bsich\b/gi, '').replace(/\s+/g, ' ').trim();
+            if (withoutSich) accepted.add(this.normalizeTypedAnswer(withoutSich, { stripSubjectPronoun: true }));
+          } else {
+            const tokens = clean.split(/\s+/);
+            const withSich = tokens.length === 2 ? `${tokens[0]} sich ${tokens[1]}` : `${clean} sich`;
+            if (!display) display = withSich;
+            accepted.add(this.normalizeTypedAnswer(withSich, { stripSubjectPronoun: true }));
+            accepted.add(this.normalizeTypedAnswer(clean, { stripSubjectPronoun: true }));
+          }
+        } else {
+          if (!display) display = clean;
+          accepted.add(this.normalizeTypedAnswer(clean, { stripSubjectPronoun: true }));
+        }
+      }
+
+      if (!display || accepted.size === 0) return null;
+      return { display, accepted: [...accepted] };
+    };
+
+    const buildPerfekt = () => {
+      if (!forms.partizipZwei) return null;
+      const auxList = String(forms.hilfsverb || 'hat').split(/[/,|]/).map((a) => a.trim().toLowerCase()).filter(Boolean);
+      if (auxList.length === 0) auxList.push('hat');
+      const p2List = String(forms.partizipZwei).split(/[,;/|]/).map((s) => s.trim()).filter(Boolean);
+      if (p2List.length === 0) return null;
+
+      const accepted = new Set();
+      let display = '';
+
+      for (const aux of auxList) {
+        for (const p2 of p2List) {
+          const p2Clean = p2.replace(/^(hat|ist)\s+/i, '').replace(/\bsich\b/gi, '').replace(/\s+/g, ' ').trim();
+          if (!p2Clean) continue;
+          const plainPerf = `${aux} ${p2Clean}`;
+          if (forms.isReflexive) {
+            const reflPerf = `${aux} sich ${p2Clean}`;
+            if (!display) display = reflPerf;
+            accepted.add(this.normalizeTypedAnswer(reflPerf, { stripSubjectPronoun: true }));
+            accepted.add(this.normalizeTypedAnswer(plainPerf, { stripSubjectPronoun: true }));
+          } else {
+            if (!display) display = plainPerf;
+            accepted.add(this.normalizeTypedAnswer(plainPerf, { stripSubjectPronoun: true }));
+          }
+        }
+      }
+
+      if (!display || accepted.size === 0) return null;
+      return { display, accepted: [...accepted] };
+    };
+
+    const praesensInfo = forms.praesens ? buildSimpleTense(forms.praesens) : null;
+    const praeteritumInfo = forms.praeteritum ? buildSimpleTense(forms.praeteritum) : null;
+    const perfektInfo = buildPerfekt();
+
+    const summaryParts = [];
+    if (praesensInfo) summaryParts.push(`Präsens: ${praesensInfo.display}`);
+    if (praeteritumInfo) summaryParts.push(`Präteritum: ${praeteritumInfo.display}`);
+    if (perfektInfo) summaryParts.push(`Perfekt: ${perfektInfo.display}`);
+    const explanation = summaryParts.join(' • ');
+
+    const candidates = [];
+    if (praesensInfo) {
+      candidates.push({
+        tenseBadge: 'Präsens (er/sie/es)',
+        prompt: 'Präsens (er / sie / es) çekimini yazın',
+        inputPlaceholder: 'Çekimli fiili yazın (örn: geht, steht auf)...',
+        inputHint: 'Özne yazmadan doğrudan çekimli fiili yazabilirsiniz.',
+        correctAnswer: praesensInfo.display,
+        acceptedAnswers: praesensInfo.accepted
+      });
+    }
+    if (praeteritumInfo) {
+      candidates.push({
+        tenseBadge: 'Präteritum (er/sie/es)',
+        prompt: 'Präteritum (er / sie / es) çekimini yazın',
+        inputPlaceholder: 'Geçmiş zaman çekimini yazın (örn: ging, brachte zu)...',
+        inputHint: 'Özne yazmadan doğrudan Präteritum halini yazabilirsiniz.',
+        correctAnswer: praeteritumInfo.display,
+        acceptedAnswers: praeteritumInfo.accepted
+      });
+    }
+    if (perfektInfo) {
+      candidates.push({
+        tenseBadge: 'Perfekt (Partizip II)',
+        prompt: 'Perfekt (hat / ist + Partizip II) halini yazın',
+        inputPlaceholder: 'hat / ist + Partizip II (örn: ist gegangen)...',
+        inputHint: 'Yardımcı fiil (hat veya ist) ile birlikte yazın.',
+        correctAnswer: perfektInfo.display,
+        acceptedAnswers: perfektInfo.accepted
+      });
+    }
+
+    if (candidates.length === 0) {
+      return this.generateMeaningQuestion(card, 'Bu fiilin Türkçe karşılığı nedir?');
+    }
+
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    return {
+      card,
+      inputType: 'text',
+      quizKind: 'VERB_CONJUGATION',
+      tenseBadge: picked.tenseBadge,
+      prompt: picked.prompt,
+      subject: card.germanWord,
+      subprompt: card.meaningsTr || card.meaningsEn || '',
+      inputPrefix: 'er / sie / es',
+      inputPlaceholder: picked.inputPlaceholder,
+      inputHint: picked.inputHint,
+      correctAnswer: picked.correctAnswer,
+      acceptedAnswers: picked.acceptedAnswers,
+      normalizeOpts: { stripSubjectPronoun: true },
+      explanation,
+      audioWord: card.germanWord
+    };
   }
 
   /**
@@ -447,26 +630,50 @@ class WordGameService {
   }
 
   generateNounQuestion(card) {
-    // Çoğul form sorusu
-    if (card.pluralForm && card.pluralForm.trim() !== '-') {
-      const correctPlural = card.pluralForm.trim();
-      const otherPlurals = this.poolCards
-        .filter((c) => c.id !== card.id && c.pluralForm && c.pluralForm !== '-')
-        .map((c) => c.pluralForm.trim())
-        .filter((p) => p !== correctPlural);
+    // Yazarak çoğul (Plural) form sorusu
+    const resolvedPlural = this._resolvePluralForCard(card);
+    if (resolvedPlural) {
+      const cleanWord = String(card.germanWord || '')
+        .replace(/^(der|die|das)\s+/i, '')
+        .trim();
+      const capWord = cleanWord ? cleanWord.charAt(0).toUpperCase() + cleanWord.slice(1) : cleanWord;
+      const art = (card.article || '').trim().toLowerCase();
+      const singularDisplay = ['der', 'die', 'das'].includes(art) ? `${art} ${capWord}` : capWord;
 
-      const uniqueOthers = [...new Set(otherPlurals)].sort(() => 0.5 - Math.random()).slice(0, 3);
-      if (uniqueOthers.length >= 2) {
-        const options = [...uniqueOthers, correctPlural].sort(() => 0.5 - Math.random());
+      const variants = resolvedPlural
+        .split(/[,;/|]/)
+        .map((v) => v.trim())
+        .filter(Boolean);
+
+      const accepted = new Set();
+      let canonicalDisplay = '';
+
+      for (const variant of variants) {
+        const bare = variant.replace(/^die\s+/i, '').trim();
+        if (!bare) continue;
+        const capBare = bare.charAt(0).toUpperCase() + bare.slice(1);
+        const fullForm = `die ${capBare}`;
+        if (!canonicalDisplay) canonicalDisplay = fullForm;
+        accepted.add(this.normalizeTypedAnswer(bare, { stripDiePrefix: true }));
+      }
+
+      if (canonicalDisplay && accepted.size > 0) {
         return {
           card,
-          prompt: 'Bu ismin çoğul (Plural) hali nedir?',
-          subject: `${card.article ? card.article + ' ' : ''}${card.germanWord}`,
+          inputType: 'text',
+          quizKind: 'NOUN_PLURAL',
+          tenseBadge: 'Plural (Çoğul)',
+          prompt: 'Bu ismin çoğul (Plural) halini yazın',
+          subject: singularDisplay,
           subprompt: card.meaningsTr || card.meaningsEn || '',
-          options,
-          correctIndex: options.indexOf(correctPlural),
-          explanation: `Çoğul: ${correctPlural}`,
-          audioWord: card.germanWord
+          inputPrefix: 'die',
+          inputPlaceholder: 'Çoğul halini yazın (örn: Häuser)...',
+          inputHint: '"die" ön eki otomatik kabul edilir; doğrudan çoğul kelimeyi yazabilirsiniz.',
+          correctAnswer: canonicalDisplay,
+          acceptedAnswers: [...accepted],
+          normalizeOpts: { stripDiePrefix: true },
+          explanation: `Tekil: ${singularDisplay} • Çoğul: ${canonicalDisplay}`,
+          audioWord: singularDisplay
         };
       }
     }
@@ -575,17 +782,9 @@ class WordGameService {
    * Hız Bonusu: 3 sn içinde cevaplanırsa +50 puan, 5.5 sn içinde +25 puan
    * Hatalı cevapta: -20 puan (Puan 0'ın altına düşmez), Süre Modunda -3 saniye ceza
    */
-  submitAnswer(optionIndex) {
-    if (this.isAnswerRevealed) return null;
-
-    const currentQ = this.getCurrentQuestion();
-    if (!currentQ) return null;
-
-    this.isAnswerRevealed = true;
-    this.selectedOptionIndex = optionIndex;
-    const isCorrect = optionIndex === currentQ.correctIndex;
-
+  _applyScoreOutcome(currentQ, isCorrect) {
     const elapsedSec = (Date.now() - this.questionStartTime) / 1000;
+    const isTyped = currentQ && currentQ.inputType === 'text';
     let gainedPoints = 0;
     let speedBonus = 0;
     let streakMultiplier = 1.0;
@@ -601,9 +800,11 @@ class WordGameService {
       else if (this.score.streak >= 3) streakMultiplier = 1.6;
       else if (this.score.streak >= 2) streakMultiplier = 1.3;
 
-      // Hız bonusu
-      if (elapsedSec <= 3.0) speedBonus = 50;
-      else if (elapsedSec <= 5.5) speedBonus = 25;
+      // Hız bonusu (yazmalı sorularda yazma süresi payı tanınır)
+      const fastLimit = isTyped ? 5.0 : 3.0;
+      const midLimit = isTyped ? 8.5 : 5.5;
+      if (elapsedSec <= fastLimit) speedBonus = 50;
+      else if (elapsedSec <= midLimit) speedBonus = 25;
 
       gainedPoints = Math.round(100 * streakMultiplier) + speedBonus;
       this.score.points += gainedPoints;
@@ -639,6 +840,7 @@ class WordGameService {
     return {
       isCorrect,
       correctIndex: currentQ.correctIndex,
+      correctAnswer: currentQ.correctAnswer || '',
       explanation: currentQ.explanation,
       streak: this.score.streak,
       maxStreak: this.score.maxStreak,
@@ -646,6 +848,46 @@ class WordGameService {
       gainedPoints,
       speedBonus,
       streakMultiplier
+    };
+  }
+
+  submitAnswer(optionIndex) {
+    if (this.isAnswerRevealed) return null;
+
+    const currentQ = this.getCurrentQuestion();
+    if (!currentQ) return null;
+
+    this.isAnswerRevealed = true;
+    this.selectedOptionIndex = optionIndex;
+    const isCorrect = optionIndex === currentQ.correctIndex;
+    return this._applyScoreOutcome(currentQ, isCorrect);
+  }
+
+  submitTextAnswer(rawInput, opts = {}) {
+    if (this.isAnswerRevealed) return null;
+
+    const currentQ = this.getCurrentQuestion();
+    if (!currentQ) return null;
+
+    const trimmed = String(rawInput || '').trim();
+    const forceWrong = Boolean(opts.forceWrong);
+    if (!forceWrong && !trimmed) return null;
+
+    this.isAnswerRevealed = true;
+    this.selectedOptionIndex = null;
+
+    let isCorrect = false;
+    if (!forceWrong) {
+      const normalizedUser = this.normalizeTypedAnswer(trimmed, currentQ.normalizeOpts || {});
+      const accepted = Array.isArray(currentQ.acceptedAnswers) ? currentQ.acceptedAnswers : [];
+      isCorrect = Boolean(normalizedUser) && accepted.includes(normalizedUser);
+    }
+
+    const outcome = this._applyScoreOutcome(currentQ, isCorrect);
+    return {
+      ...outcome,
+      userAnswer: trimmed,
+      skipped: forceWrong
     };
   }
 

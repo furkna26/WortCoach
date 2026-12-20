@@ -115,7 +115,7 @@ function createMockIndexedDB() {
 }
 
 async function run() {
-  console.log('=== WORTCOACH UPGRADE AUDIT (v3.13.5) ===');
+  console.log('=== WORTCOACH UPGRADE AUDIT (v3.13.6) ===');
 
   // 1. HTML & CSS Audit
   console.log('\n[1] HTML & CSS Optimization Audit');
@@ -129,8 +129,8 @@ async function run() {
   check(compCss.includes('.coach-switch') && compCss.includes('#modal-auth'), 'Extracted Coach styles present in css/components.css');
   const scriptTags = html.match(/<script\s+[^>]*src="js\/[^"]+"[^>]*>/g) || [];
   check(scriptTags.length === 20 && scriptTags.every((t) => /\bdefer\b/.test(t)), `All ${scriptTags.length} local scripts use defer`);
-  check(html.includes('css/components.css?v=3.13.5') && html.includes('js/app.js?v=3.13.5'), 'Assets bumped cleanly to v3.13.5');
-  check(html.includes('js/readerUI.js?v=3.13.5') && html.includes('js/gamesUI.js?v=3.13.5') && html.includes('js/pronunciationUI.js?v=3.13.5'), 'Modular UI scripts included cleanly in index.html');
+  check(html.includes('css/components.css?v=3.13.6') && html.includes('js/app.js?v=3.13.6'), 'Assets bumped cleanly to v3.13.6');
+  check(html.includes('js/readerUI.js?v=3.13.6') && html.includes('js/gamesUI.js?v=3.13.6') && html.includes('js/pronunciationUI.js?v=3.13.6'), 'Modular UI scripts included cleanly in index.html');
   check(html.includes('id="btn-export-full-backup"') && html.includes('id="btn-import-full-backup"'), 'Full library backup/restore controls present in settings modal');
   check(
     html.includes('id="modal-mastery-analyzer"') &&
@@ -174,18 +174,27 @@ async function run() {
       compCss.includes('.separable-pair-member'),
     'Smart Reader includes Tap-to-Combine UI, separable pair styles and PWA touch-callout protection'
   );
+  check(
+    html.includes('id="game-typing-container"') &&
+      html.includes('id="game-typing-input"') &&
+      html.includes('id="btn-game-typing-submit"') &&
+      html.includes('id="btn-game-typing-skip"') &&
+      html.includes('class="game-umlaut-btn"') &&
+      compCss.includes('.game-typing-input-wrap'),
+    'Quiz modal includes typed answer UI with umlaut keypad for plural and verb conjugation quizzes'
+  );
 
   // 2. Service Worker & Manifest Audit
   console.log('\n[2] Service Worker & Manifest Audit');
   const swCode = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  check(swCode.includes("CACHE_NAME = 'wortcoach-v3.13.5'"), 'SW cache version updated to v3.13.5');
-  check(swCode.includes('./js/readerUI.js?v=3.13.5') && swCode.includes('./js/gamesUI.js?v=3.13.5') && swCode.includes('./js/pronunciationUI.js?v=3.13.5'), 'SW caches modular UI scripts');
+  check(swCode.includes("CACHE_NAME = 'wortcoach-v3.13.6'"), 'SW cache version updated to v3.13.6');
+  check(swCode.includes('./js/readerUI.js?v=3.13.6') && swCode.includes('./js/gamesUI.js?v=3.13.6') && swCode.includes('./js/pronunciationUI.js?v=3.13.6'), 'SW caches modular UI scripts');
   check(swCode.includes("key !== 'wortcoach-user-meta'"), 'SW activate preserves wortcoach-user-meta push store');
   check(swCode.includes('isNavOrShell') && swCode.includes('caches.match(request)'), 'SW uses Network-First for HTML/shell and Cache-First for versioned assets');
   check(!swCode.includes("icon: 'icons/icon-192.svg'"), 'SW push notifications use PNG icon instead of SVG');
   check(swCode.includes('__active_access_token') && swCode.includes('Authorization'), 'SW stores and sends Bearer token for background push fetch');
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-  check(!JSON.stringify(manifest).includes('3.8.9') && JSON.stringify(manifest).includes('v=3.13.5'), 'manifest.json uses v3.13.5 asset URLs without stale v3.8.9');
+  check(!JSON.stringify(manifest).includes('3.8.9') && JSON.stringify(manifest).includes('v=3.13.6'), 'manifest.json uses v3.13.6 asset URLs without stale v3.8.9');
   check(Array.isArray(manifest.shortcuts) && manifest.shortcuts.length >= 3, 'manifest.json defines PWA shortcuts');
   check(Boolean(manifest.share_target && manifest.share_target.params && manifest.share_target.params.text), 'manifest.json defines share_target');
 
@@ -459,6 +468,91 @@ async function run() {
   check(
     studyJs.includes('GermanVerbHelper.conjugate'),
     'study.js self-heals missing verb conjugations on already-imported cards'
+  );
+  check(
+    gamesUiJs.includes('handleGameTypingSubmit') &&
+      gamesUiJs.includes('submitTextAnswer') &&
+      gamesUiJs.includes('game-typing-input') &&
+      gameJs.includes('submitTextAnswer') &&
+      gameJs.includes('normalizeTypedAnswer'),
+    'gamesUI.js and game.js wire typed answer submission for noun plural and verb conjugation quizzes'
+  );
+
+  // [5b] Typed Plural & Verb Conjugation Quiz Unit Tests
+  const gameSandbox = {
+    window: {},
+    localStorage: { getItem: () => null, setItem: () => {} },
+    Date,
+    Math,
+    console
+  };
+  gameSandbox.window = gameSandbox;
+  vm.createContext(gameSandbox);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'verbHelper.js'), 'utf8'), gameSandbox);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'game.js'), 'utf8'), gameSandbox);
+  const gSvc = gameSandbox.WordGameService;
+  gSvc.poolCards = [
+    { id: 1, germanWord: 'Haus', article: 'das', pluralForm: 'die Häuser', partOfSpeech: 'NOUN', meaningsTr: 'ev' },
+    { id: 2, germanWord: 'Milch', article: 'die', pluralForm: '-', partOfSpeech: 'NOUN', meaningsTr: 'süt' },
+    { id: 3, germanWord: 'zubringen', partOfSpeech: 'VERB', meaningsTr: 'vakit geçirmek' },
+    { id: 4, germanWord: 'sich freuen', partOfSpeech: 'VERB', meaningsTr: 'sevinmek', isReflexive: true }
+  ];
+
+  const nounEligible = gSvc.filterEligibleCards('NOUN');
+  check(
+    nounEligible.length === 1 && nounEligible[0].germanWord === 'Haus',
+    'NOUN quiz filter excludes nouns without valid plural forms'
+  );
+
+  gSvc.questions = [gSvc.generateNounQuestion(gSvc.poolCards[0])];
+  gSvc.currentIndex = 0;
+  gSvc.isAnswerRevealed = false;
+  const nq = gSvc.getCurrentQuestion();
+  check(
+    nq && nq.inputType === 'text' && nq.correctAnswer === 'die Häuser' && nq.audioWord === 'das Haus',
+    'generateNounQuestion produces typed plural question without spoiling answer in audioWord'
+  );
+  const nResBare = gSvc.submitTextAnswer('häuser');
+  check(Boolean(nResBare && nResBare.isCorrect), 'Typed noun plural accepts bare plural without "die" prefix');
+
+  gSvc.isAnswerRevealed = false;
+  const nResFull = gSvc.submitTextAnswer('die Häuser');
+  check(Boolean(nResFull && nResFull.isCorrect), 'Typed noun plural accepts full "die Häuser" form');
+
+  gSvc.isAnswerRevealed = false;
+  const nResWrongUmlaut = gSvc.submitTextAnswer('Hauser');
+  check(Boolean(nResWrongUmlaut && !nResWrongUmlaut.isCorrect), 'Typed noun plural rejects missing umlaut ("Hauser")');
+
+  const vq = gSvc.generateVerbQuestion(gSvc.poolCards[2]);
+  check(
+    Boolean(
+      vq &&
+        vq.inputType === 'text' &&
+        vq.quizKind === 'VERB_CONJUGATION' &&
+        vq.explanation.includes('bringt zu') &&
+        vq.explanation.includes('brachte zu') &&
+        vq.explanation.includes('hat zugebracht')
+    ),
+    'generateVerbQuestion self-heals missing conjugations via GermanVerbHelper and builds typed question'
+  );
+
+  gSvc.questions = [vq];
+  gSvc.currentIndex = 0;
+  gSvc.isAnswerRevealed = false;
+  const vResCorrect = gSvc.submitTextAnswer(`er ${vq.correctAnswer}`);
+  check(Boolean(vResCorrect && vResCorrect.isCorrect), 'Typed verb conjugation accepts optional subject pronoun prefix');
+
+  gSvc.isAnswerRevealed = false;
+  const vResSkip = gSvc.submitTextAnswer('', { forceWrong: true });
+  check(
+    Boolean(vResSkip && !vResSkip.isCorrect && vResSkip.skipped && vResSkip.correctAnswer === vq.correctAnswer),
+    'Typed verb quiz skip reveals correctAnswer and marks wrong cleanly'
+  );
+
+  const reflQ = gSvc.generateVerbQuestion(gSvc.poolCards[3]);
+  check(
+    Boolean(reflQ && reflQ.inputType === 'text' && reflQ.acceptedAnswers.some((a) => a.includes('sich')) && reflQ.acceptedAnswers.some((a) => !a.includes('sich'))),
+    'Reflexive verb typed quiz accepts forms both with and without "sich"'
   );
 
   // 6. Dictionary Parallelism & Cache Test

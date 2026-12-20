@@ -181,8 +181,13 @@ async function runAllSuites() {
     const qs = window.WordGameService.startNewGame(gm, 15);
     const hasQuestions = Array.isArray(qs) && qs.length > 0;
     const firstQ = qs[0];
-    const hasValidOptions = firstQ && Array.isArray(firstQ.options) && firstQ.options.length >= 2;
-    const hasValidAnswer = firstQ && typeof firstQ.correctIndex === 'number' && firstQ.correctIndex >= 0;
+    const isTyped = firstQ && firstQ.inputType === 'text';
+    const hasValidOptions = isTyped
+      ? Boolean(firstQ.correctAnswer) && Array.isArray(firstQ.acceptedAnswers) && firstQ.acceptedAnswers.length >= 1
+      : Boolean(firstQ && Array.isArray(firstQ.options) && firstQ.options.length >= 2);
+    const hasValidAnswer = isTyped
+      ? typeof firstQ.correctAnswer === 'string' && firstQ.correctAnswer.trim().length > 0
+      : Boolean(firstQ && typeof firstQ.correctIndex === 'number' && firstQ.correctIndex >= 0);
 
     assert(
       hasQuestions && hasValidOptions && hasValidAnswer,

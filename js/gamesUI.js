@@ -61,6 +61,41 @@ window.WortCoachGamesUIMixin = {
       }
     });
 
+    document.getElementById('btn-game-typing-submit')?.addEventListener('click', () => {
+      this.handleGameTypingSubmit(false);
+    });
+
+    document.getElementById('btn-game-typing-skip')?.addEventListener('click', () => {
+      this.handleGameTypingSubmit(true);
+    });
+
+    document.getElementById('game-typing-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (window.WordGameService && window.WordGameService.isAnswerRevealed) {
+          document.getElementById('btn-game-next')?.click();
+        } else {
+          this.handleGameTypingSubmit(false);
+        }
+      }
+    });
+
+    document.querySelectorAll('#game-typing-container .game-umlaut-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const input = document.getElementById('game-typing-input');
+        const ch = btn.getAttribute('data-char') || '';
+        if (!input || input.disabled || !ch) return;
+        const start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+        const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : input.value.length;
+        input.value = input.value.slice(0, start) + ch + input.value.slice(end);
+        const caret = start + ch.length;
+        input.focus();
+        try {
+          input.setSelectionRange(caret, caret);
+        } catch (_) {}
+      });
+    });
+
     // Oyunlar & Kart Alıştırması Alt Sekme Değiştirici
     document.getElementById('btn-subview-games')?.addEventListener('click', () => {
       this.activateGamesSubview('games');
@@ -629,8 +664,8 @@ window.WortCoachGamesUIMixin = {
 
     const titles = {
       ARTICLE: 'Artikel Testi (der · die · das)',
-      VERB: 'Fiil Testi (Partizip II & Zamanlar)',
-      NOUN: 'İsim Testi (Çoğullar & Anlam)',
+      VERB: 'Fiil Çekim Quiz (Yazarak)',
+      NOUN: 'İsim Çoğul Testi (Yazarak)',
       ADJECTIVE: 'Sıfat Testi (Komparativ & Sıfatlar)',
       PHRASE: 'Kalıp Testi (Deyimler & İfadeler)',
       REFLEXIV_TRENNBAR: 'Trennbar & Reflexiv Fiil Testi',
@@ -751,9 +786,79 @@ window.WortCoachGamesUIMixin = {
     }
     document.getElementById('btn-game-next')?.classList.add('hidden');
 
-    // Seçenekler
+    // Seçenekler / Yazarak Cevaplama Alanı
     const optContainer = document.getElementById('game-options-container');
+    const typingContainer = document.getElementById('game-typing-container');
+    const isTyped = q.inputType === 'text';
+
+    if (isTyped) {
+      if (optContainer) {
+        optContainer.innerHTML = '';
+        optContainer.classList.add('hidden');
+      }
+      if (typingContainer) {
+        typingContainer.classList.remove('hidden');
+
+        const badgeEl = document.getElementById('game-typing-badge');
+        if (badgeEl) {
+          if (q.tenseBadge) {
+            badgeEl.textContent = q.tenseBadge;
+            badgeEl.classList.remove('hidden');
+          } else {
+            badgeEl.textContent = '';
+            badgeEl.classList.add('hidden');
+          }
+        }
+
+        const prefixEl = document.getElementById('game-typing-prefix');
+        if (prefixEl) {
+          if (q.inputPrefix) {
+            prefixEl.textContent = q.inputPrefix;
+            prefixEl.classList.remove('hidden');
+          } else {
+            prefixEl.textContent = '';
+            prefixEl.classList.add('hidden');
+          }
+        }
+
+        const hintEl = document.getElementById('game-typing-hint');
+        if (hintEl) {
+          if (q.inputHint) {
+            hintEl.textContent = q.inputHint;
+            hintEl.classList.remove('hidden');
+          } else {
+            hintEl.textContent = '';
+            hintEl.classList.add('hidden');
+          }
+        }
+
+        const wrapEl = typingContainer.querySelector('.game-typing-input-wrap');
+        wrapEl?.classList.remove('correct', 'wrong');
+
+        const inputEl = document.getElementById('game-typing-input');
+        if (inputEl) {
+          inputEl.value = '';
+          inputEl.disabled = false;
+          inputEl.placeholder = q.inputPlaceholder || 'Cevabınızı yazın...';
+          setTimeout(() => {
+            if (!inputEl.disabled) inputEl.focus();
+          }, 40);
+        }
+
+        const submitBtn = document.getElementById('btn-game-typing-submit');
+        const skipBtn = document.getElementById('btn-game-typing-skip');
+        if (submitBtn) submitBtn.disabled = false;
+        if (skipBtn) skipBtn.disabled = false;
+        typingContainer.querySelectorAll('.game-umlaut-btn').forEach((b) => {
+          b.disabled = false;
+        });
+      }
+      return;
+    }
+
+    if (typingContainer) typingContainer.classList.add('hidden');
     if (optContainer) {
+      optContainer.classList.remove('hidden');
       optContainer.innerHTML = '';
       const letters = ['A', 'B', 'C', 'D'];
 
@@ -782,34 +887,90 @@ window.WortCoachGamesUIMixin = {
             }
           });
 
-          // Geri bildirim kutusu
-          if (fbBox) {
-            fbBox.classList.remove('hidden');
-            fbBox.classList.remove('is-correct', 'is-wrong');
-            fbBox.classList.add(result.isCorrect ? 'is-correct' : 'is-wrong');
-            const msgEl = document.getElementById('game-feedback-message');
-            if (msgEl) msgEl.textContent = result.isCorrect ? ' Tebrikler, Doğru!' : ' Maalesef Yanlış!';
-            const explEl = document.getElementById('game-feedback-explanation');
-            if (explEl) explEl.textContent = result.explanation || '';
-          }
-
-          // Canlı Skor, Seri ve Puan güncelle
-          if (streakCount) streakCount.textContent = `${result.streak} Seri`;
-          if (scoreText) scoreText.textContent = `Doğru: ${svc.score.correct} • Yanlış: ${svc.score.wrong}`;
-          const liveScoreVal = document.getElementById('game-quiz-score-val');
-          if (liveScoreVal) liveScoreVal.textContent = result.points;
-
-          if (result.isCorrect && result.gainedPoints > 0) {
-            this.showToast(`+${result.gainedPoints} Puan! x${result.streakMultiplier}`);
-          }
-
-          // Sonraki soru butonunu göster
-          document.getElementById('btn-game-next')?.classList.remove('hidden');
+          this.applyGameAnswerFeedback(result);
         });
 
         optContainer.appendChild(btn);
       });
     }
+  },
+
+  handleGameTypingSubmit(forceSkip = false) {
+    const svc = window.WordGameService;
+    if (!svc || svc.isAnswerRevealed) return;
+
+    const typingContainer = document.getElementById('game-typing-container');
+    const inputEl = document.getElementById('game-typing-input');
+    const rawVal = (inputEl?.value || '').trim();
+
+    if (!forceSkip && !rawVal) {
+      this.showToast('Lütfen cevabınızı yazın.');
+      inputEl?.focus();
+      return;
+    }
+
+    const result = svc.submitTextAnswer(rawVal, { forceWrong: forceSkip });
+    if (!result) return;
+
+    const wrapEl = typingContainer?.querySelector('.game-typing-input-wrap');
+    if (wrapEl) {
+      wrapEl.classList.remove('correct', 'wrong');
+      wrapEl.classList.add(result.isCorrect ? 'correct' : 'wrong');
+    }
+
+    if (inputEl) {
+      inputEl.disabled = true;
+      inputEl.blur();
+    }
+    const submitBtn = document.getElementById('btn-game-typing-submit');
+    const skipBtn = document.getElementById('btn-game-typing-skip');
+    if (submitBtn) submitBtn.disabled = true;
+    if (skipBtn) skipBtn.disabled = true;
+    typingContainer?.querySelectorAll('.game-umlaut-btn').forEach((b) => {
+      b.disabled = true;
+    });
+
+    let customMsg = 'Tebrikler, Doğru!';
+    if (!result.isCorrect) {
+      customMsg = forceSkip
+        ? `Doğru Cevap: ${result.correctAnswer}`
+        : `Yanlış — Doğru Cevap: ${result.correctAnswer}`;
+    }
+
+    this.applyGameAnswerFeedback(result, customMsg);
+  },
+
+  applyGameAnswerFeedback(result, customMessage = null) {
+    const svc = window.WordGameService;
+    if (!svc || !result) return;
+
+    const fbBox = document.getElementById('game-feedback-box');
+    const streakCount = document.getElementById('game-quiz-streak-count');
+    const scoreText = document.getElementById('game-score-text');
+
+    if (fbBox) {
+      fbBox.classList.remove('hidden');
+      fbBox.classList.remove('is-correct', 'is-wrong');
+      fbBox.classList.add(result.isCorrect ? 'is-correct' : 'is-wrong');
+      const msgEl = document.getElementById('game-feedback-message');
+      if (msgEl) {
+        msgEl.className = `game-feedback-msg ${result.isCorrect ? 'correct' : 'wrong'}`;
+        msgEl.textContent = customMessage || (result.isCorrect ? 'Tebrikler, Doğru!' : 'Maalesef Yanlış!');
+      }
+      const explEl = document.getElementById('game-feedback-explanation');
+      if (explEl) explEl.textContent = result.explanation || '';
+    }
+
+    if (streakCount) streakCount.textContent = `${result.streak} Seri`;
+    if (scoreText) scoreText.textContent = `Doğru: ${svc.score.correct} • Yanlış: ${svc.score.wrong}`;
+    const liveScoreVal = document.getElementById('game-quiz-score-val');
+    if (liveScoreVal) liveScoreVal.textContent = result.points;
+
+    if (result.isCorrect && result.gainedPoints > 0) {
+      this.showToast(`+${result.gainedPoints} Puan! x${result.streakMultiplier}`);
+    }
+
+    document.getElementById('btn-game-next')?.classList.remove('hidden');
   },
 
   showGameResults() {
