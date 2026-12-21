@@ -4,36 +4,36 @@
  * Harici API istekleri için Network-Only Pass-through (Canlı sözlük ve çeviri taramaları).
  */
 
-const CACHE_NAME = 'wortcoach-v3.13.6';
+const CACHE_NAME = 'wortcoach-v3.13.7';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/app.css?v=3.13.6',
-  './css/components.css?v=3.13.6',
-  './js/config.js?v=3.13.6',
-  './js/db.js?v=3.13.6',
-  './js/verbHelper.js?v=3.13.6',
-  './js/grammarEnrichment.js?v=3.13.6',
-  './js/offlineDictionary.js?v=3.13.6',
-  './js/dictionary.js?v=3.13.6',
-  './js/curatedPacks.js?v=3.13.6',
-  './js/seeder.js?v=3.13.6',
-  './js/tts.js?v=3.13.6',
-  './js/pronunciation.js?v=3.13.6',
-  './js/translator.js?v=3.13.6',
-  './js/game.js?v=3.13.6',
-  './js/study.js?v=3.13.6',
-  './js/stats.js?v=3.13.6',
-  './js/coach.js?v=3.13.6',
-  './js/deckBuilder.js?v=3.13.6',
-  './js/satzBuilder.js?v=3.13.6',
-  './js/social.js?v=3.13.6',
-  './js/readerUI.js?v=3.13.6',
-  './js/gamesUI.js?v=3.13.6',
-  './js/pronunciationUI.js?v=3.13.6',
-  './js/app.js?v=3.13.6',
+  './css/app.css?v=3.13.7',
+  './css/components.css?v=3.13.7',
+  './js/config.js?v=3.13.7',
+  './js/db.js?v=3.13.7',
+  './js/verbHelper.js?v=3.13.7',
+  './js/grammarEnrichment.js?v=3.13.7',
+  './js/offlineDictionary.js?v=3.13.7',
+  './js/dictionary.js?v=3.13.7',
+  './js/curatedPacks.js?v=3.13.7',
+  './js/seeder.js?v=3.13.7',
+  './js/tts.js?v=3.13.7',
+  './js/pronunciation.js?v=3.13.7',
+  './js/translator.js?v=3.13.7',
+  './js/game.js?v=3.13.7',
+  './js/study.js?v=3.13.7',
+  './js/stats.js?v=3.13.7',
+  './js/coach.js?v=3.13.7',
+  './js/deckBuilder.js?v=3.13.7',
+  './js/satzBuilder.js?v=3.13.7',
+  './js/social.js?v=3.13.7',
+  './js/readerUI.js?v=3.13.7',
+  './js/gamesUI.js?v=3.13.7',
+  './js/pronunciationUI.js?v=3.13.7',
+  './js/app.js?v=3.13.7',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-192.svg',
@@ -119,10 +119,13 @@ self.addEventListener('fetch', (event) => {
         .catch(() => {
           return caches.match(request).then((cachedResponse) => {
             if (cachedResponse) return cachedResponse;
-            if (request.mode === 'navigate') {
-              return caches.match('./index.html');
-            }
-            return new Response('', { status: 404, statusText: 'Not Found' });
+            return caches.match(request, { ignoreSearch: true }).then((looseMatch) => {
+              if (looseMatch) return looseMatch;
+              if (request.mode === 'navigate') {
+                return caches.match('./index.html');
+              }
+              return new Response('', { status: 404, statusText: 'Not Found' });
+            });
           });
         })
     );
@@ -145,7 +148,7 @@ self.addEventListener('fetch', (event) => {
           }
           return networkResponse;
         })
-        .catch(() => new Response('', { status: 404, statusText: 'Not Found' }));
+        .catch(() => caches.match(request, { ignoreSearch: true }).then((looseMatch) => looseMatch || new Response('', { status: 404, statusText: 'Not Found' })));
     })
   );
 });

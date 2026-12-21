@@ -8,15 +8,26 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="description" content="WortCoach — Hesaplamalı Almanca Morfolojik Sözlük, Akustik Fonetik Değerlendirme, Aralıklı Tekrarlama (Leitner SRS) ve Çok Oyunculu Dil Edinimi Platformu" />
   <meta name="apple-mobile-web-app-title" content="WortCoach" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="tr_TR" />
+  <meta property="og:site_name" content="WortCoach" />
+  <meta property="og:title" content="WortCoach — Morfolojik Almanca Sözlük ve Dil Koçu" />
+  <meta property="og:description" content="SM-2 aralıklı tekrar kartları, akıllı okuma, telaffuz koçu, yazarak çekim quizleri ve çok oyunculu Almanca pratik platformu." />
+  <meta property="og:url" content="https://furkna26.github.io/WortCoach/" />
+  <meta property="og:image" content="https://furkna26.github.io/WortCoach/icons/icon-512.png" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="WortCoach — Morfolojik Almanca Sözlük ve Dil Koçu" />
+  <meta name="twitter:description" content="SM-2 aralıklı tekrar kartları, akıllı okuma, telaffuz koçu ve çok oyunculu Almanca pratik platformu." />
+  <meta name="twitter:image" content="https://furkna26.github.io/WortCoach/icons/icon-512.png" />
   <title>WortCoach — Morfolojik Almanca Sözlük ve Dil Edinimi Platformu</title>
-  <link rel="manifest" href="manifest.json?v=3.13.6" />
-  <link rel="shortcut icon" href="favicon.ico?v=3.13.6" />
-  <link rel="icon" type="image/x-icon" href="favicon.ico?v=3.13.6" />
-  <link rel="icon" type="image/svg+xml" href="icons/icon-192.svg?v=3.13.6" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=3.13.6" />
-  <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png?v=3.13.6" />
-  <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon.png?v=3.13.6" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.13.6" />
+  <link rel="manifest" href="manifest.json?v=3.13.7" />
+  <link rel="shortcut icon" href="favicon.ico?v=3.13.7" />
+  <link rel="icon" type="image/x-icon" href="favicon.ico?v=3.13.7" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon-192.svg?v=3.13.7" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=3.13.7" />
+  <link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png?v=3.13.7" />
+  <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon.png?v=3.13.7" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3.13.7" />
   <script>
     // Doğrudan Tek Tıkla PWA Kurulum İstemini (beforeinstallprompt) Sayfa Yüklenirken Anında Yakala
     window.__deferredPwaPrompt = null;
@@ -29,8 +40,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Outfit:wght@700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/app.css?v=3.13.6" />
-  <link rel="stylesheet" href="css/components.css?v=3.13.6" />
+  <link rel="stylesheet" href="css/app.css?v=3.13.7" />
+  <link rel="stylesheet" href="css/components.css?v=3.13.7" />
 </head>
 <body>
   <!-- INLINE SVG SEMBOL DEPOSU (SIFIR EMOJİ, %100 VEKTÖR) -->
@@ -1405,7 +1416,12 @@
         </div>
 
         <div style="margin-top:12px; display:flex; gap:8px;">
-          <button type="button" id="btn-sync-all-decks-cloud" class="btn-primary-compact" style="flex:1; padding:10px; font-weight:700;">Destelerimi Buluta Senkronize Et</button>
+          <button type="button" id="btn-sync-all-decks-cloud" class="btn-primary-compact" style="flex:1; padding:10px; font-weight:700;">Destelerimi Bulutla Eşitle (Çift Yönlü)</button>
+        </div>
+
+        <div id="profile-account-security-bar" class="hidden" style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btn-open-change-password" class="btn-secondary" style="flex:1; min-width:140px; padding:10px; border-radius:12px; font-size:0.84rem; font-weight:700;">Şifre Değiştir</button>
+          <button type="button" id="btn-open-delete-account" class="prof-auth-link-btn prof-auth-danger" style="flex:1; min-width:140px; padding:10px; border-radius:12px; font-size:0.84rem; font-weight:700;">Hesabı Kalıcı Sil</button>
         </div>
       </section>
 
@@ -2784,7 +2800,7 @@
 
         <div class="privacy-section">
           <h4>4. Saklama, Gizlilik Tercihleri ve Haklarınız (KVKK m. 11 / GDPR)</h4>
-          <p>Profil ayarlarından deste görünürlüğünüzü <strong>Gizli (Sadece Ben)</strong> olarak sınırlayabilir, destelerinizi uygulama içinden silebilir ve cihazınızdaki yerel verileri tarayıcı/uygulama verilerini temizleyerek kaldırabilirsiniz. Bulut hesabınızın veya kayıtlı verilerinizin tamamen silinmesine yönelik taleplerinizi WortCoach geliştirici deposu (github.com/furkna26/WortCoach) üzerinden iletebilirsiniz.</p>
+          <p>Profil ayarlarından deste görünürlüğünüzü <strong>Gizli (Sadece Ben)</strong> olarak sınırlayabilir, şifrenizi değiştirebilir, destelerinizi silebilir veya <strong>Hesabı Kalıcı Sil</strong> seçeneği ile bulut hesabınızı ve ilişkili tüm bulut verilerinizi tek adımda kalıcı olarak kaldırabilirsiniz. Cihazınızdaki yerel verileri tarayıcı/uygulama verilerini temizleyerek silebilirsiniz.</p>
         </div>
       </div>
 
@@ -2792,6 +2808,69 @@
         <button type="button" id="btn-privacy-dismiss" class="btn-secondary-compact" style="padding:10px 16px;">Kapat</button>
         <button type="button" id="btn-privacy-accept" class="btn-coach-build-full" style="padding:10px 18px;">Okudum, Onaylıyorum</button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ŞİFRE DEĞİŞTİR (modal-change-password) -->
+  <div id="modal-change-password" class="prof-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="change-password-title">
+    <div class="prof-auth-box" style="max-width:420px;">
+      <div class="prof-modal-header">
+        <div class="prof-modal-title" id="change-password-title">Şifre Değiştir</div>
+        <button type="button" id="btn-close-change-password" class="prof-close-btn" aria-label="Kapat">
+          <svg class="svg-icon"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
+      <form id="form-change-password" class="auth-form" onsubmit="return false;">
+        <div class="auth-form-fields">
+          <div class="auth-input-group">
+            <label for="change-pwd-current">Mevcut Şifre</label>
+            <input type="password" id="change-pwd-current" class="form-control" placeholder="Mevcut şifreniz..." required autocomplete="current-password" />
+          </div>
+          <div class="auth-input-group">
+            <label for="change-pwd-new">Yeni Şifre</label>
+            <input type="password" id="change-pwd-new" class="form-control" placeholder="En az 6 karakter..." required autocomplete="new-password" />
+          </div>
+          <div class="auth-input-group">
+            <label for="change-pwd-confirm">Yeni Şifre (Tekrar)</label>
+            <input type="password" id="change-pwd-confirm" class="form-control" placeholder="Yeni şifreyi tekrar yazın..." required autocomplete="new-password" />
+          </div>
+        </div>
+        <div class="auth-form-footer">
+          <div id="change-pwd-error" class="auth-error-msg hidden"></div>
+          <button type="button" id="btn-submit-change-password" class="btn-coach-build-full">
+            <span>Şifreyi Güncelle</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: HESABI KALICI SİL (modal-delete-account) -->
+  <div id="modal-delete-account" class="prof-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="delete-account-title">
+    <div class="prof-auth-box" style="max-width:420px;">
+      <div class="prof-modal-header">
+        <div class="prof-modal-title" id="delete-account-title">Hesabı Kalıcı Olarak Sil</div>
+        <button type="button" id="btn-close-delete-account" class="prof-close-btn" aria-label="Kapat">
+          <svg class="svg-icon"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
+      <form id="form-delete-account" class="auth-form" onsubmit="return false;">
+        <div class="auth-form-fields">
+          <div class="privacy-warning-box" style="margin:0 0 12px;">
+            Bu işlem geri alınamaz. Bulut profiliniz, ELO/istatistik kayıtlarınız, arkadaşlıklarınız ve bulutta saklanan desteleriniz kalıcı olarak silinir. Cihazınızdaki yerel kartlarınız etkilenmez.
+          </div>
+          <div class="auth-input-group">
+            <label for="delete-account-password">Onay için mevcut şifrenizi girin</label>
+            <input type="password" id="delete-account-password" class="form-control" placeholder="Mevcut şifreniz..." required autocomplete="current-password" />
+          </div>
+        </div>
+        <div class="auth-form-footer">
+          <div id="delete-account-error" class="auth-error-msg hidden"></div>
+          <button type="button" id="btn-submit-delete-account" class="prof-auth-link-btn prof-auth-danger" style="width:100%; padding:12px; border-radius:12px; font-weight:800;">
+            <span>Hesabımı Kalıcı Olarak Sil</span>
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -3516,26 +3595,26 @@
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- SCRIPTLER -->
-  <script defer src="js/config.js?v=3.13.6"></script>
-  <script defer src="js/db.js?v=3.13.6"></script>
-  <script defer src="js/verbHelper.js?v=3.13.6"></script>
-  <script defer src="js/grammarEnrichment.js?v=3.13.6"></script>
-  <script defer src="js/offlineDictionary.js?v=3.13.6"></script>
-  <script defer src="js/dictionary.js?v=3.13.6"></script>
-  <script defer src="js/seeder.js?v=3.13.6"></script>
-  <script defer src="js/tts.js?v=3.13.6"></script>
-  <script defer src="js/translator.js?v=3.13.6"></script>
-  <script defer src="js/game.js?v=3.13.6"></script>
-  <script defer src="js/study.js?v=3.13.6"></script>
-  <script defer src="js/stats.js?v=3.13.6"></script>
-  <script defer src="js/coach.js?v=3.13.6"></script>
-  <script defer src="js/deckBuilder.js?v=3.13.6"></script>
-  <script defer src="js/satzBuilder.js?v=3.13.6"></script>
-  <script defer src="js/social.js?v=3.13.6"></script>
-  <script defer src="js/readerUI.js?v=3.13.6"></script>
-  <script defer src="js/gamesUI.js?v=3.13.6"></script>
-  <script defer src="js/pronunciationUI.js?v=3.13.6"></script>
-  <script defer src="js/app.js?v=3.13.6"></script>
+  <script defer src="js/config.js?v=3.13.7"></script>
+  <script defer src="js/db.js?v=3.13.7"></script>
+  <script defer src="js/verbHelper.js?v=3.13.7"></script>
+  <script defer src="js/grammarEnrichment.js?v=3.13.7"></script>
+  <script defer src="js/offlineDictionary.js?v=3.13.7"></script>
+  <script defer src="js/dictionary.js?v=3.13.7"></script>
+  <script defer src="js/seeder.js?v=3.13.7"></script>
+  <script defer src="js/tts.js?v=3.13.7"></script>
+  <script defer src="js/translator.js?v=3.13.7"></script>
+  <script defer src="js/game.js?v=3.13.7"></script>
+  <script defer src="js/study.js?v=3.13.7"></script>
+  <script defer src="js/stats.js?v=3.13.7"></script>
+  <script defer src="js/coach.js?v=3.13.7"></script>
+  <script defer src="js/deckBuilder.js?v=3.13.7"></script>
+  <script defer src="js/satzBuilder.js?v=3.13.7"></script>
+  <script defer src="js/social.js?v=3.13.7"></script>
+  <script defer src="js/readerUI.js?v=3.13.7"></script>
+  <script defer src="js/gamesUI.js?v=3.13.7"></script>
+  <script defer src="js/pronunciationUI.js?v=3.13.7"></script>
+  <script defer src="js/app.js?v=3.13.7"></script>
 </body>
 </html>
 

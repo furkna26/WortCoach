@@ -299,6 +299,11 @@ const COACH_CHAT_SCHEMA = {
 const EMOJI_RE = /[\p{Extended_Pictographic}\u200d\ufe0f]/gu;
 const clean = (v, max) => String(v ?? '').replace(EMOJI_RE, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
+function isCorruptedDeckTitle(title) {
+  const s = String(title || '').trim();
+  return !s || s === 'Test Deste' || /\uFFFD|\?\?/.test(s);
+}
+
 const TOKEN_CACHE = new Map();
 const TOKEN_CACHE_TTL_MS = 60_000;
 const TOKEN_CACHE_MAX = 500;
@@ -662,7 +667,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
   const sbFetch = getSbFetch(env);
   const ip = (req && req.headers && req.headers.get('CF-Connecting-IP')) || 'unknown';
   try {
-    if ((path === '/api/auth/login' || path === '/api/auth/register') && env.AUTH_LIMITER) {
+    if ((path === '/api/auth/login' || path === '/api/auth/register' || path === '/api/auth/change-password' || path === '/api/auth/delete') && env.AUTH_LIMITER) {
       const { success } = await env.AUTH_LIMITER.limit({ key: `auth:${ip}` });
       if (!success) {
         return json({ error: 'Çok fazla deneme yapıldı. Lütfen bir dakika bekleyin.' }, 429, c.headers);
@@ -797,6 +802,116 @@ async function handleDatabaseApi(path, body, env, c, req) {
         return json({ error: 'Token yenilenemedi.' }, 401, c.headers);
       }
       return json({ ok: true, session: tokenData }, 200, c.headers);
+    }
+
+    // 2c. Şifre Değiştir (Kullanıcı Adı + Mevcut Şifre ile, E-posta Gerekmez)
+    if (path === '/api/auth/change-password') {
+      const authCheck = await requireAuthUser(req, env, c);
+      if (authCheck.errorResponse) return authCheck.errorResponse;
+      const currentPassword = String(body.currentPassword || '');
+      const newPassword = String(body.newPassword || '');
+      if (!currentPassword || newPassword.length < 6) {
+        return json({ error: 'Mevcut şifre zorunludur ve yeni şifre en az 6 karakter olmalıdır.' }, 400, c.headers);
+      }
+      if (currentPassword === newPassword) {
+        return json({ error: 'Yeni şifre mevcut şifrenizle aynı olamaz.' }, 400, c.headers);
+      }
+      const userEmail = authCheck.user.email;
+      if (!userEmail) {
+        return json({ error: 'Hesap bilgisi doğrulanamadı.' }, 400, c.headers);
+      }
+
+      const verifyRes = await sbFetch('/auth/v1/token?grant_type=password', {
+        method: 'POST',
+        body: JSON.stringify({ email: userEmail, password: currentPassword })
+      });
+      if (!verifyRes.ok) {
+        return json({ error: 'Mevcut şifreniz hatalı.' }, 401, c.headers);
+      }
+
+      const updRes = await sbFetch(`/auth/v1/admin/users/${authCheck.userId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ password: newPassword })
+      });
+      if (!updRes.ok) {
+        return json({ error: 'Şifre güncellenemedi. Lütfen tekrar deneyin.' }, 500, c.headers);
+      }
+
+      const freshRes = await sbFetch('/auth/v1/token?grant_type=password', {
+        method: 'POST',
+        body: JSON.stringify({ email: userEmail, password: newPassword })
+      });
+      const freshSession = freshRes.ok ? await freshRes.json().catch(() => null) : null;
+      return json({ ok: true, session: freshSession }, 200, c.headers);
+    }
+
+    // 2d. Hesabı Kalıcı Olarak Sil (KVKK m.11 / GDPR — Şifre Doğrulamalı)
+    if (path === '/api/auth/delete') {
+      const authCheck = await requireAuthUser(req, env, c);
+      if (authCheck.errorResponse) return authCheck.errorResponse;
+      const password = String(body.password || '');
+      if (!password) {
+        return json({ error: 'Hesap silme onayı için mevcut şifrenizi girin.' }, 400, c.headers);
+      }
+      const userEmail = authCheck.user.email;
+      const verifyRes = await sbFetch('/auth/v1/token?grant_type=password', {
+        method: 'POST',
+        body: JSON.stringify({ email: userEmail, password })
+      });
+      if (!verifyRes.ok) {
+        return json({ error: 'Şifreniz hatalı. Hesap silme işlemi iptal edildi.' }, 401, c.headers);
+      }
+
+      const userId = authCheck.userId;
+      if (env.LIMITS) {
+        try {
+          await Promise.all([
+            env.LIMITS.delete(`userdecks:${userId}`),
+            env.LIMITS.delete(`inbox:${userId}`),
+            env.LIMITS.delete(`push_sub:${userId}`)
+          ]);
+          const pubStr = await env.LIMITS.get('index:pubdecks');
+          if (pubStr) {
+            const pubList = JSON.parse(pubStr);
+            if (Array.isArray(pubList)) {
+              const removed = pubList.filter(d => d && d.ownerId === userId);
+              const kept = pubList.filter(d => !d || d.ownerId !== userId);
+              await Promise.all(removed.map(d => d.id ? env.LIMITS.delete(`pubdeck:${d.id}`) : Promise.resolve()));
+              await env.LIMITS.put('index:pubdecks', JSON.stringify(kept));
+            }
+          }
+          const clubsStr = await env.LIMITS.get('index:clubs');
+          if (clubsStr) {
+            const clubIds = JSON.parse(clubsStr);
+            if (Array.isArray(clubIds)) {
+              const keptClubIds = [];
+              for (const cid of clubIds) {
+                const cStr = await env.LIMITS.get(`club:${cid}`);
+                if (!cStr) continue;
+                const cObj = JSON.parse(cStr);
+                if (cObj.ownerId === userId) {
+                  await env.LIMITS.delete(`club:${cid}`);
+                  if (cObj.code) await env.LIMITS.delete(`club_code:${cObj.code}`);
+                } else {
+                  if (Array.isArray(cObj.members) && cObj.members.some(m => m.id === userId)) {
+                    cObj.members = cObj.members.filter(m => m.id !== userId);
+                    await env.LIMITS.put(`club:${cid}`, JSON.stringify(cObj));
+                  }
+                  keptClubIds.push(cid);
+                }
+              }
+              await env.LIMITS.put('index:clubs', JSON.stringify(keptClubIds));
+            }
+          }
+        } catch (_) {}
+      }
+
+      const delRes = await sbFetch(`/auth/v1/admin/users/${userId}`, { method: 'DELETE' });
+      if (!delRes.ok) {
+        return json({ error: 'Hesap silinirken sunucu hatası oluştu. Lütfen tekrar deneyin.' }, 500, c.headers);
+      }
+
+      return json({ ok: true }, 200, c.headers);
     }
 
     // 3. Profil Getir
@@ -1077,7 +1192,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
 
       if (Array.isArray(dbDecks)) {
         for (const d of dbDecks) {
-          if (d.title === 'Test Deste' || String(d.title || '').includes('?')) continue;
+          if (isCorruptedDeckTitle(d.title)) continue;
           const w = Array.isArray(d.words_json) ? d.words_json : [];
           if (w.length === 0) continue;
           mergedMap.set((d.title || '').toLowerCase(), {
@@ -1097,7 +1212,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
             if (Array.isArray(kvDecks)) {
               for (const kd of kvDecks) {
                 const w = Array.isArray(kd.words_json || kd.words) ? (kd.words_json || kd.words) : [];
-                if (w.length === 0 || kd.title === 'Test Deste') continue;
+                if (w.length === 0 || isCorruptedDeckTitle(kd.title)) continue;
                 const key = (kd.title || '').toLowerCase();
                 if (!mergedMap.has(key) || (mergedMap.get(key).words_json.length < w.length)) {
                   mergedMap.set(key, {
@@ -1143,7 +1258,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
       const exMap = {};
       if (Array.isArray(exList)) {
         for (const ed of exList) {
-          if (ed.title === 'Test Deste' || String(ed.title || '').includes('?')) {
+          if (isCorruptedDeckTitle(ed.title)) {
             await sbFetch(`/rest/v1/decks?id=eq.${ed.id}`, { method: 'DELETE' });
           } else {
             exMap[(ed.title || '').toLowerCase()] = ed.id;
@@ -1155,7 +1270,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
       for (const d of incomingDecks.slice(0, 25)) {
         const title = clean(d.title || d.name, 80);
         const words = Array.isArray(d.words) ? d.words : [];
-        if (!title || words.length === 0 || title === 'Test Deste' || title.includes('?')) continue;
+        if (words.length === 0 || isCorruptedDeckTitle(title)) continue;
 
         const key = title.toLowerCase();
         let deckId = exMap[key] || null;
@@ -1188,14 +1303,14 @@ async function handleDatabaseApi(path, body, env, c, req) {
       }
 
       if (env.LIMITS) {
-        await env.LIMITS.put(`userdecks:${ownerId}`, JSON.stringify(syncedList), { expirationTtl: 86400 * 60 });
+        await env.LIMITS.put(`userdecks:${ownerId}`, JSON.stringify(syncedList));
 
         // Herkese açık profilse public deste indeksini güncelle
         try {
           const idxStr = await env.LIMITS.get('index:pubdecks');
           let pubIdx = idxStr ? JSON.parse(idxStr) : [];
           if (!Array.isArray(pubIdx)) pubIdx = [];
-          pubIdx = pubIdx.filter(x => x.title !== 'Test Deste' && !String(x.title || '').includes('?'));
+          pubIdx = pubIdx.filter(x => x && !isCorruptedDeckTitle(x.title));
 
           if (isPublicProfile) {
             for (const sd of syncedList) {
@@ -1215,7 +1330,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
               else pubIdx.unshift(pubEntry);
             }
           }
-          await env.LIMITS.put('index:pubdecks', JSON.stringify(pubIdx.slice(0, 100)), { expirationTtl: 86400 * 60 });
+          await env.LIMITS.put('index:pubdecks', JSON.stringify(pubIdx.slice(0, 100)));
         } catch (_) {}
       }
 
@@ -1283,11 +1398,11 @@ async function handleDatabaseApi(path, body, env, c, req) {
           const uIdx = uDecks.findIndex(d => (d.title || '').toLowerCase() === title.toLowerCase());
           if (uIdx >= 0) uDecks[uIdx] = { ...meta, words_json: words };
           else uDecks.push({ ...meta, words_json: words });
-          await env.LIMITS.put(`userdecks:${ownerId}`, JSON.stringify(uDecks), { expirationTtl: 86400 * 60 });
+          await env.LIMITS.put(`userdecks:${ownerId}`, JSON.stringify(uDecks));
         } catch (_) {}
 
         if (isPublic) {
-          await env.LIMITS.put(`pubdeck:${meta.id}`, JSON.stringify(meta), { expirationTtl: 86400 * 60 });
+          await env.LIMITS.put(`pubdeck:${meta.id}`, JSON.stringify(meta));
           try {
             const idxStr = await env.LIMITS.get('index:pubdecks');
             let pubIdx = idxStr ? JSON.parse(idxStr) : [];
@@ -1295,7 +1410,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
             const exIdx = pubIdx.findIndex(p => p.id === meta.id || (p.ownerId === ownerId && (p.title || '').toLowerCase() === title.toLowerCase()));
             if (exIdx >= 0) pubIdx[exIdx] = meta;
             else pubIdx.unshift(meta);
-            await env.LIMITS.put('index:pubdecks', JSON.stringify(pubIdx.slice(0, 100)), { expirationTtl: 86400 * 60 });
+            await env.LIMITS.put('index:pubdecks', JSON.stringify(pubIdx.slice(0, 100)));
           } catch (_) {}
         }
       }
@@ -1323,7 +1438,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
               let changed = false;
               const filteredIdx = [];
               for (const d of idxList) {
-                if (!d || d.title === 'Test Deste' || String(d.title || '').includes('?') || !Array.isArray(d.words) || d.words.length === 0 || isCuratedTitle(d.title)) {
+                if (!d || isCorruptedDeckTitle(d.title) || !Array.isArray(d.words) || d.words.length === 0 || isCuratedTitle(d.title)) {
                   changed = true;
                   continue;
                 }
@@ -1332,7 +1447,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
                 filteredIdx.push(d);
               }
               if (changed) {
-                await env.LIMITS.put('index:pubdecks', JSON.stringify(filteredIdx), { expirationTtl: 86400 * 60 });
+                await env.LIMITS.put('index:pubdecks', JSON.stringify(filteredIdx));
               }
             }
           }
@@ -1351,7 +1466,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
         const dbDecks = await dRes.json().catch(() => []);
         if (Array.isArray(dbDecks)) {
           for (const d of dbDecks) {
-            if (d.title === 'Test Deste' || String(d.title || '').includes('?') || isCuratedTitle(d.title)) {
+            if (isCorruptedDeckTitle(d.title) || isCuratedTitle(d.title)) {
               if (isCuratedTitle(d.title) || d.title === 'Test Deste') {
                 await sbFetch(`/rest/v1/decks?id=eq.${d.id}`, { method: 'DELETE' });
               }
@@ -1384,7 +1499,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
             const valStr = await env.LIMITS.get(keyObj.name);
             if (valStr) {
               const parsed = JSON.parse(valStr);
-              if (parsed && parsed.title !== 'Test Deste' && !String(parsed.title || '').includes('?') && !isCuratedTitle(parsed.title) && Array.isArray(parsed.words) && parsed.words.length > 0) {
+              if (parsed && !isCorruptedDeckTitle(parsed.title) && !isCuratedTitle(parsed.title) && Array.isArray(parsed.words) && parsed.words.length > 0) {
                 const k = `${parsed.ownerId || 'anon'}_${(parsed.title || '').toLowerCase()}`;
                 if (!deckMap.has(k)) deckMap.set(k, parsed);
               }
@@ -1425,7 +1540,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
             let list = JSON.parse(idxStr);
             if (Array.isArray(list)) {
               list = list.filter(d => !(String(d.id) === String(deckId) && (d.ownerId === ownerId || !d.ownerId)));
-              await env.LIMITS.put('index:pubdecks', JSON.stringify(list), { expirationTtl: 86400 * 60 });
+              await env.LIMITS.put('index:pubdecks', JSON.stringify(list));
             }
           }
         } catch (_) {}
@@ -1588,14 +1703,14 @@ async function handleDatabaseApi(path, body, env, c, req) {
       };
 
       if (env.LIMITS) {
-        await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj), { expirationTtl: 86400 * 60 });
-        await env.LIMITS.put(`club_code:${clubCode}`, clubId, { expirationTtl: 86400 * 60 });
+        await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj));
+        await env.LIMITS.put(`club_code:${clubCode}`, clubId);
         try {
           const idxStr = await env.LIMITS.get('index:clubs');
           let clubIds = idxStr ? JSON.parse(idxStr) : [];
           if (!Array.isArray(clubIds)) clubIds = [];
           if (!clubIds.includes(clubId)) clubIds.unshift(clubId);
-          await env.LIMITS.put('index:clubs', JSON.stringify(clubIds.slice(0, 100)), { expirationTtl: 86400 * 60 });
+          await env.LIMITS.put('index:clubs', JSON.stringify(clubIds.slice(0, 100)));
         } catch (_) {}
       }
 
@@ -1630,7 +1745,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
 
       if (!clubObj.members.some(m => m.id === userId)) {
         clubObj.members.push({ id: userId, username, role: 'Üye', joinedAt: new Date().toISOString() });
-        await env.LIMITS.put(`club:${targetClubId}`, JSON.stringify(clubObj), { expirationTtl: 86400 * 60 });
+        await env.LIMITS.put(`club:${targetClubId}`, JSON.stringify(clubObj));
       }
 
       return json({ ok: true, club: clubObj }, 200, c.headers);
@@ -1661,7 +1776,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
           let clubIds = JSON.parse(idxStr);
           if (Array.isArray(clubIds)) {
             clubIds = clubIds.filter(id => id !== clubId);
-            await env.LIMITS.put('index:clubs', JSON.stringify(clubIds), { expirationTtl: 86400 * 60 });
+            await env.LIMITS.put('index:clubs', JSON.stringify(clubIds));
           }
         }
       } catch (_) {}
@@ -1690,7 +1805,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
       }
 
       clubObj.members = (clubObj.members || []).filter(m => m.id !== memberId);
-      await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj), { expirationTtl: 86400 * 60 });
+      await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj));
       return json({ ok: true, club: clubObj }, 200, c.headers);
     }
 
@@ -1716,7 +1831,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
       }
 
       clubObj.decks = clubObj.decks.filter(d => d.id !== deckId);
-      await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj), { expirationTtl: 86400 * 60 });
+      await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj));
       return json({ ok: true, club: clubObj }, 200, c.headers);
     }
 
@@ -1779,7 +1894,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
         addedAt: new Date().toISOString()
       };
       clubObj.decks.push(clubDeck);
-      await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj), { expirationTtl: 86400 * 60 });
+      await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj));
 
       return json({ ok: true, deck: clubDeck, club: clubObj }, 200, c.headers);
     }
@@ -1942,7 +2057,8 @@ async function handleDatabaseApi(path, body, env, c, req) {
 
     if (path === '/api/multiplayer/room/start') {
       const pin = clean(body.pin, 20).toUpperCase();
-      const hostId = clean(body.hostId, 40);
+      const authUser = await verifyAuthUser(req, env);
+      const hostId = (authUser && authUser.id) ? authUser.id : clean(body.hostId, 40);
       if (!pin || !env.LIMITS) return json({ error: 'PIN eksik.' }, 400, c.headers);
 
       const roomStr = await env.LIMITS.get(`room:${pin}`);
@@ -1960,7 +2076,8 @@ async function handleDatabaseApi(path, body, env, c, req) {
 
     if (path === '/api/multiplayer/room/next_question') {
       const pin = clean(body.pin, 20).toUpperCase();
-      const hostId = clean(body.hostId, 40);
+      const authUser = await verifyAuthUser(req, env);
+      const hostId = (authUser && authUser.id) ? authUser.id : clean(body.hostId, 40);
       const nextIndex = Number(body.questionIndex);
       if (!pin || !env.LIMITS) return json({ error: 'PIN eksik.' }, 400, c.headers);
 
@@ -2023,15 +2140,16 @@ async function handleDatabaseApi(path, body, env, c, req) {
 
       if (!Array.isArray(targetDeck.words)) targetDeck.words = [];
       targetDeck.words.push(card);
-      await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj), { expirationTtl: 86400 * 90 });
+      await env.LIMITS.put(`club:${clubId}`, JSON.stringify(clubObj));
       return json({ ok: true, deck: targetDeck, club: clubObj }, 200, c.headers);
     }
 
     if (path === '/api/multiplayer/room/submit_score') {
       const pin = clean(body.pin, 20).toUpperCase();
-      const playerId = clean(body.playerId, 40);
-      const points = Number(body.points) || 0;
-      const questionIndex = Number(body.questionIndex) || 0;
+      const authUser = await verifyAuthUser(req, env);
+      const playerId = (authUser && authUser.id) ? authUser.id : clean(body.playerId, 40);
+      const points = Math.min(Math.max(Math.round(Number(body.points) || 0), 0), 1500);
+      const questionIndex = Math.max(0, Math.min(200, Math.floor(Number(body.questionIndex) || 0)));
       if (!pin || !playerId || !env.LIMITS) return json({ error: 'Eksik veri.' }, 400, c.headers);
 
       const roomStr = await env.LIMITS.get(`room:${pin}`);
@@ -2040,9 +2158,12 @@ async function handleDatabaseApi(path, body, env, c, req) {
       const room = JSON.parse(roomStr);
       const player = room.players.find(p => p.id === playerId);
       if (player) {
-        player.score = (player.score || 0) + points;
-        player.answers[questionIndex] = { points, isCorrect: points > 0, time: Date.now() };
-        await env.LIMITS.put(`room:${pin}`, JSON.stringify(room), { expirationTtl: 7200 });
+        if (!player.answers || typeof player.answers !== 'object') player.answers = {};
+        if (!player.answers[questionIndex]) {
+          player.score = (player.score || 0) + points;
+          player.answers[questionIndex] = { points, isCorrect: points > 0, time: Date.now() };
+          await env.LIMITS.put(`room:${pin}`, JSON.stringify(room), { expirationTtl: 7200 });
+        }
       }
 
       return json({ ok: true, room }, 200, c.headers);
@@ -2069,7 +2190,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
         collabObj = {
           code: collabCode,
           title: deckTitle,
-          cards: Array.isArray(body.cards) ? body.cards : [],
+          cards: Array.isArray(body.cards) ? body.cards.slice(0, MAX_WORDS) : [],
           contributors: [author],
           updatedAt: new Date().toISOString()
         };
@@ -2079,6 +2200,9 @@ async function handleDatabaseApi(path, body, env, c, req) {
 
       if (action === 'add_card' && card) {
         if (!collabObj.cards) collabObj.cards = [];
+        if (collabObj.cards.length >= MAX_WORDS) {
+          return json({ error: `Ortak deste en fazla ${MAX_WORDS} kart içerebilir.` }, 400, c.headers);
+        }
         collabObj.cards.push(card);
         if (!collabObj.contributors.includes(author)) collabObj.contributors.push(author);
         collabObj.updatedAt = new Date().toISOString();
@@ -2091,7 +2215,7 @@ async function handleDatabaseApi(path, body, env, c, req) {
         collabObj.updatedAt = new Date().toISOString();
       }
 
-      await env.LIMITS.put(`collab:${collabCode}`, JSON.stringify(collabObj), { expirationTtl: 86400 * 30 });
+      await env.LIMITS.put(`collab:${collabCode}`, JSON.stringify(collabObj), { expirationTtl: 86400 * 90 });
       return json({ ok: true, collab: collabObj }, 200, c.headers);
     }
 

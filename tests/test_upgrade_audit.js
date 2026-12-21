@@ -115,7 +115,7 @@ function createMockIndexedDB() {
 }
 
 async function run() {
-  console.log('=== WORTCOACH UPGRADE AUDIT (v3.13.6) ===');
+  console.log('=== WORTCOACH UPGRADE AUDIT (v3.13.7) ===');
 
   // 1. HTML & CSS Audit
   console.log('\n[1] HTML & CSS Optimization Audit');
@@ -129,8 +129,8 @@ async function run() {
   check(compCss.includes('.coach-switch') && compCss.includes('#modal-auth'), 'Extracted Coach styles present in css/components.css');
   const scriptTags = html.match(/<script\s+[^>]*src="js\/[^"]+"[^>]*>/g) || [];
   check(scriptTags.length === 20 && scriptTags.every((t) => /\bdefer\b/.test(t)), `All ${scriptTags.length} local scripts use defer`);
-  check(html.includes('css/components.css?v=3.13.6') && html.includes('js/app.js?v=3.13.6'), 'Assets bumped cleanly to v3.13.6');
-  check(html.includes('js/readerUI.js?v=3.13.6') && html.includes('js/gamesUI.js?v=3.13.6') && html.includes('js/pronunciationUI.js?v=3.13.6'), 'Modular UI scripts included cleanly in index.html');
+  check(html.includes('css/components.css?v=3.13.7') && html.includes('js/app.js?v=3.13.7'), 'Assets bumped cleanly to v3.13.7');
+  check(html.includes('js/readerUI.js?v=3.13.7') && html.includes('js/gamesUI.js?v=3.13.7') && html.includes('js/pronunciationUI.js?v=3.13.7'), 'Modular UI scripts included cleanly in index.html');
   check(html.includes('id="btn-export-full-backup"') && html.includes('id="btn-import-full-backup"'), 'Full library backup/restore controls present in settings modal');
   check(
     html.includes('id="modal-mastery-analyzer"') &&
@@ -187,14 +187,14 @@ async function run() {
   // 2. Service Worker & Manifest Audit
   console.log('\n[2] Service Worker & Manifest Audit');
   const swCode = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  check(swCode.includes("CACHE_NAME = 'wortcoach-v3.13.6'"), 'SW cache version updated to v3.13.6');
-  check(swCode.includes('./js/readerUI.js?v=3.13.6') && swCode.includes('./js/gamesUI.js?v=3.13.6') && swCode.includes('./js/pronunciationUI.js?v=3.13.6'), 'SW caches modular UI scripts');
+  check(swCode.includes("CACHE_NAME = 'wortcoach-v3.13.7'"), 'SW cache version updated to v3.13.7');
+  check(swCode.includes('./js/readerUI.js?v=3.13.7') && swCode.includes('./js/gamesUI.js?v=3.13.7') && swCode.includes('./js/pronunciationUI.js?v=3.13.7'), 'SW caches modular UI scripts');
   check(swCode.includes("key !== 'wortcoach-user-meta'"), 'SW activate preserves wortcoach-user-meta push store');
   check(swCode.includes('isNavOrShell') && swCode.includes('caches.match(request)'), 'SW uses Network-First for HTML/shell and Cache-First for versioned assets');
   check(!swCode.includes("icon: 'icons/icon-192.svg'"), 'SW push notifications use PNG icon instead of SVG');
   check(swCode.includes('__active_access_token') && swCode.includes('Authorization'), 'SW stores and sends Bearer token for background push fetch');
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-  check(!JSON.stringify(manifest).includes('3.8.9') && JSON.stringify(manifest).includes('v=3.13.6'), 'manifest.json uses v3.13.6 asset URLs without stale v3.8.9');
+  check(!JSON.stringify(manifest).includes('3.8.9') && JSON.stringify(manifest).includes('v=3.13.7'), 'manifest.json uses v3.13.7 asset URLs without stale v3.8.9');
   check(Array.isArray(manifest.shortcuts) && manifest.shortcuts.length >= 3, 'manifest.json defines PWA shortcuts');
   check(Boolean(manifest.share_target && manifest.share_target.params && manifest.share_target.params.text), 'manifest.json defines share_target');
 
@@ -678,6 +678,7 @@ async function run() {
   check(workerRaw.includes("if (path === '/api/auth/refresh')"), 'Worker exposes /api/auth/refresh');
 
   const protectedPaths = [
+    '/api/auth/change-password', '/api/auth/delete',
     '/api/profile/update', '/api/stats/record', '/api/friends/request', '/api/friends/accept',
     '/api/friends/remove', '/api/friends/list', '/api/friends/pending',
     '/api/decks/sync_all', '/api/decks/save', '/api/decks/public/remove',
@@ -689,7 +690,7 @@ async function run() {
   ];
   const unprotected = [];
   for (const route of protectedPaths) {
-    const idx = workerRaw.indexOf(`path === '${route}'`);
+    const idx = workerRaw.indexOf(`if (path === '${route}')`);
     const slice = idx >= 0 ? workerRaw.slice(idx, idx + 450) : '';
     if (!slice.includes('requireAuthUser')) unprotected.push(route);
   }
@@ -698,6 +699,21 @@ async function run() {
   const roomCloseEnd = workerRaw.indexOf("if (path === '/api/clubs/decks/add_card')", roomCloseStart);
   const roomCloseSlice = workerRaw.slice(roomCloseStart, roomCloseEnd);
   check(roomCloseSlice.includes('room.hostId !== authCheck.userId'), '/api/multiplayer/room/close verifies room.hostId ownership');
+
+  // 8b. Pre-Ship Hardening Audit (Router Fix, SW, OG Meta, Deck Title Filter, Permanent KV, Two-Way Sync, Email-Free Account Security)
+  console.log('\n[8b] Pre-Ship Hardening & Two-Way Cloud Sync Audit');
+  const appRaw = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+  check(!appRaw.includes('getTabToRouteMap'), 'app.js has no broken getTabToRouteMap() call in initRouter()');
+  check(appRaw.includes("navigator.serviceWorker.register('./sw.js')"), 'app.js registers clean ./sw.js without stale ?v= query');
+  check(html.includes('property="og:title"') && html.includes('property="og:image"') && html.includes('name="twitter:card"'), 'index.html includes Open Graph and Twitter Card preview metadata');
+  check(!html.includes('type="email"'), 'index.html collects zero email inputs (username + password only)');
+  check(html.includes('id="modal-change-password"') && html.includes('id="modal-delete-account"') && html.includes('id="profile-account-security-bar"'), 'index.html exposes in-app Change Password and Permanent Account Delete modals');
+  check(!workerRaw.includes("includes('?')") && workerRaw.includes('function isCorruptedDeckTitle'), 'worker.js replaces broken includes("?") filter with isCorruptedDeckTitle()');
+  check(!/env\.LIMITS\.put\(`club:\$\{[^}]+\}`[^)]*expirationTtl/.test(workerRaw), 'worker.js stores clubs permanently in KV without 60-day expirationTtl');
+  check(!/env\.LIMITS\.put\(`userdecks:\$\{[^}]+\}`[^)]*expirationTtl/.test(workerRaw), 'worker.js stores userdecks permanently in KV without 60-day expirationTtl');
+  check(workerRaw.includes('!player.answers[questionIndex]') && workerRaw.includes('1500'), 'worker.js clamps multiplayer score and blocks duplicate question submissions');
+  const socialRaw = fs.readFileSync(path.join(ROOT, 'js', 'social.js'), 'utf8');
+  check(socialRaw.includes('async pullCloudDecksToLocal()') && socialRaw.includes('preserveSrs = false') && socialRaw.includes('async changePassword(') && socialRaw.includes('async deleteAccount('), 'social.js implements two-way cloud+SM-2 sync, password change, and permanent account deletion');
 
   // 9. Zero-Emoji, Syntax, Deploy Workflow & Clean Repo Audit
   console.log('\n[9] Zero-Emoji, JS Syntax, Secret Leak & Repo Hygiene Audit');

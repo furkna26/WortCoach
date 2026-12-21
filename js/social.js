@@ -112,7 +112,9 @@
           this.user = savedSession.user;
           this.profile = savedProfile || null;
           this.loadProfile().then(() => {
-            this.autoSyncDecksToCloud().catch(() => {});
+            this.pullCloudDecksToLocal()
+              .catch(() => {})
+              .finally(() => this.autoSyncDecksToCloud().catch(() => {}));
           }).catch(() => {});
         }
       } catch (e) {
@@ -124,9 +126,6 @@
       this.initNotificationSystem();
       setTimeout(() => {
         this.populateDeckSelects().catch(() => {});
-        if (this.isCloudConnected()) {
-          this.autoSyncDecksToCloud().catch(() => {});
-        }
       }, 1200);
     }
 
@@ -303,6 +302,16 @@
         } else {
           authBtn.textContent = 'Giriş Yap / Kaydol';
           authBtn.className = 'prof-auth-link-btn';
+        }
+      }
+
+      // Hesap güvenlik çubuğu (Şifre Değiştir / Hesabı Kalıcı Sil)
+      const secBar = $('profile-account-security-bar');
+      if (secBar) {
+        if (this.isCloudConnected()) {
+          secBar.classList.remove('hidden');
+        } else {
+          secBar.classList.add('hidden');
         }
       }
 
@@ -621,11 +630,26 @@
         separablePrefix: c.separablePrefix || '',
         regularity: c.regularity || '',
         isReflexive: Boolean(c.isReflexive),
-        reflexiveType: c.reflexiveType || null
+        reflexiveType: c.reflexiveType || null,
+        srs: {
+          easeFactor: Number(c.easeFactor ?? 2.5),
+          interval: Number(c.interval ?? (c.intervalDays ?? 0)),
+          repetitions: Number(c.repetitions ?? (c.srsStage ?? 0)),
+          lapses: Number(c.lapses ?? 0),
+          dueDate: Number(c.dueDate ?? (c.nextReviewDate ?? 0)),
+          hardCount: Number(c.hardCount ?? 0),
+          goodCount: Number(c.goodCount ?? 0),
+          easyCount: Number(c.easyCount ?? 0),
+          gameWrongCount: Number(c.gameWrongCount ?? 0),
+          gameCorrectCount: Number(c.gameCorrectCount ?? 0),
+          lastRating: c.lastRating || null,
+          lastReviewedAt: Number(c.lastReviewedAt ?? 0),
+          isPriority: Boolean(c.isPriority)
+        }
       };
     }
 
-    buildLocalCardFromCloudWord(w, deckId) {
+    buildLocalCardFromCloudWord(w, deckId, preserveSrs = false) {
       let germanWord = (w.germanWord || w.lemma || w.front || '').trim();
       const partOfSpeech = String(w.pos || w.partOfSpeech || 'NOUN').toUpperCase();
       let article = (w.article || '').trim();
@@ -661,6 +685,23 @@
         isReflexive: Boolean(w.isReflexive),
         reflexiveType: w.reflexiveType || null
       };
+
+      if (preserveSrs && w.srs && typeof w.srs === 'object') {
+        const s = w.srs;
+        if (Number.isFinite(Number(s.easeFactor)) && Number(s.easeFactor) >= 1.3) card.easeFactor = Number(s.easeFactor);
+        if (Number.isFinite(Number(s.interval)) && Number(s.interval) >= 0) card.interval = Number(s.interval);
+        if (Number.isFinite(Number(s.repetitions)) && Number(s.repetitions) >= 0) card.repetitions = Number(s.repetitions);
+        if (Number.isFinite(Number(s.lapses)) && Number(s.lapses) >= 0) card.lapses = Number(s.lapses);
+        if (Number.isFinite(Number(s.dueDate)) && Number(s.dueDate) > 0) card.dueDate = Number(s.dueDate);
+        if (Number.isFinite(Number(s.hardCount))) card.hardCount = Number(s.hardCount);
+        if (Number.isFinite(Number(s.goodCount))) card.goodCount = Number(s.goodCount);
+        if (Number.isFinite(Number(s.easyCount))) card.easyCount = Number(s.easyCount);
+        if (Number.isFinite(Number(s.gameWrongCount))) card.gameWrongCount = Number(s.gameWrongCount);
+        if (Number.isFinite(Number(s.gameCorrectCount))) card.gameCorrectCount = Number(s.gameCorrectCount);
+        if (s.lastRating) card.lastRating = s.lastRating;
+        if (Number.isFinite(Number(s.lastReviewedAt)) && Number(s.lastReviewedAt) > 0) card.lastReviewedAt = Number(s.lastReviewedAt);
+        if (typeof s.isPriority === 'boolean') card.isPriority = s.isPriority;
+      }
 
       if (
         !isQuizCard &&
@@ -836,10 +877,127 @@
       }
     }
 
+    async pullCloudDecksToLocal() {
+      if (!this.isCloudConnected() || !window.wmDB) return { importedDecks: 0, addedCards: 0, updatedSrs: 0 };
+      try {
+        const cloudDecks = await this.getUserDecks(this.user.id);
+        if (!Array.isArray(cloudDecks) || cloudDecks.length === 0) {
+          return { importedDecks: 0, addedCards: 0, updatedSrs: 0 };
+        }
+
+        const localDecks = await this.getLocalDecksSafe();
+        const localDeckByTitle = new Map();
+        for (const ld of localDecks) {
+          const key = String(ld.name || ld.title || '').trim().toLowerCase();
+          if (key) localDeckByTitle.set(key, ld);
+        }
+
+        let importedDecks = 0;
+        let addedCards = 0;
+        let updatedSrs = 0;
+
+        const getActivityScore = (s) =>
+          (Number(s.repetitions || 0) + Number(s.lapses || 0) + Number(s.hardCount || 0) + Number(s.goodCount || 0) + Number(s.easyCount || 0) + Number(s.gameWrongCount || 0) + Number(s.gameCorrectCount || 0));
+
+        for (const cd of cloudDecks) {
+          const title = String(cd.title || cd.name || '').trim();
+          const words = Array.isArray(cd.words_json || cd.words) ? (cd.words_json || cd.words) : [];
+          if (!title || words.length === 0) continue;
+
+          const titleKey = title.toLowerCase();
+          let targetDeck = localDeckByTitle.get(titleKey);
+
+          if (!targetDeck) {
+            const created = await this.addLocalDeckSafe(title);
+            const newDeckId = Number(created && created.id ? created.id : 1) || 1;
+            const builtCards = words
+              .map((w) => this.buildLocalCardFromCloudWord(w, newDeckId, true))
+              .filter((c) => c.germanWord);
+            if (builtCards.length > 0 && typeof window.wmDB.addCardsBatch === 'function') {
+              await window.wmDB.addCardsBatch(builtCards);
+              addedCards += builtCards.length;
+            }
+            importedDecks += 1;
+            localDeckByTitle.set(titleKey, { id: newDeckId, name: title });
+            continue;
+          }
+
+          const existingCards = await this.getLocalCardsSafe(targetDeck.id);
+          const localCardMap = new Map();
+          for (const lc of existingCards) {
+            const wKey = String(lc.germanWord || '').trim().toLowerCase();
+            if (wKey) localCardMap.set(wKey, lc);
+          }
+
+          const missingBatch = [];
+          for (const w of words) {
+            const built = this.buildLocalCardFromCloudWord(w, targetDeck.id, true);
+            if (!built.germanWord) continue;
+            const wKey = built.germanWord.toLowerCase();
+            const existing = localCardMap.get(wKey);
+
+            if (!existing) {
+              missingBatch.push(built);
+              localCardMap.set(wKey, built);
+              continue;
+            }
+
+            if (w.srs && typeof w.srs === 'object' && typeof window.wmDB.updateCard === 'function') {
+              const cloudRev = Number(w.srs.lastReviewedAt || 0);
+              const localRev = Number(existing.lastReviewedAt || 0);
+              const cloudScore = getActivityScore(w.srs);
+              const localScore = getActivityScore(existing);
+              if ((cloudRev > localRev && cloudRev > 0) || (cloudRev === localRev && cloudScore > localScore)) {
+                const merged = {
+                  ...existing,
+                  easeFactor: Number(w.srs.easeFactor ?? existing.easeFactor ?? 2.5),
+                  interval: Number(w.srs.interval ?? existing.interval ?? 0),
+                  intervalDays: Number(w.srs.interval ?? existing.intervalDays ?? 0),
+                  repetitions: Number(w.srs.repetitions ?? existing.repetitions ?? 0),
+                  srsStage: Number(w.srs.repetitions ?? existing.srsStage ?? 0),
+                  lapses: Number(w.srs.lapses ?? existing.lapses ?? 0),
+                  dueDate: Number(w.srs.dueDate || existing.dueDate || Date.now()),
+                  nextReviewDate: Number(w.srs.dueDate || existing.nextReviewDate || Date.now()),
+                  hardCount: Math.max(Number(existing.hardCount || 0), Number(w.srs.hardCount || 0)),
+                  goodCount: Math.max(Number(existing.goodCount || 0), Number(w.srs.goodCount || 0)),
+                  easyCount: Math.max(Number(existing.easyCount || 0), Number(w.srs.easyCount || 0)),
+                  gameWrongCount: Math.max(Number(existing.gameWrongCount || 0), Number(w.srs.gameWrongCount || 0)),
+                  gameCorrectCount: Math.max(Number(existing.gameCorrectCount || 0), Number(w.srs.gameCorrectCount || 0)),
+                  lastRating: w.srs.lastRating || existing.lastRating || null,
+                  lastReviewedAt: Math.max(localRev, cloudRev),
+                  isPriority: typeof w.srs.isPriority === 'boolean' ? w.srs.isPriority : Boolean(existing.isPriority)
+                };
+                await window.wmDB.updateCard(merged);
+                updatedSrs += 1;
+              }
+            }
+          }
+
+          if (missingBatch.length > 0 && typeof window.wmDB.addCardsBatch === 'function') {
+            await window.wmDB.addCardsBatch(missingBatch);
+            addedCards += missingBatch.length;
+          }
+        }
+
+        if (importedDecks > 0 || addedCards > 0 || updatedSrs > 0) {
+          await this.populateDeckSelects();
+          if (window.wmApp && window.wmApp.refreshDecksView) {
+            await window.wmApp.refreshDecksView();
+          }
+        }
+        return { importedDecks, addedCards, updatedSrs };
+      } catch (e) {
+        console.warn('Buluttan deste geri yükleme hatası:', e.message);
+        return { importedDecks: 0, addedCards: 0, updatedSrs: 0 };
+      }
+    }
+
     async syncAllDecksToCloud() {
+      let pulled = { importedDecks: 0, addedCards: 0, updatedSrs: 0 };
       if (this.isCloudConnected()) {
+        pulled = await this.pullCloudDecksToLocal();
         const synced = await this.autoSyncDecksToCloud();
-        if (synced > 0) return synced;
+        return { synced, ...pulled };
       }
       const decks = await this.getLocalDecksSafe();
       let count = 0;
@@ -852,7 +1010,7 @@
           } catch (_) {}
         }
       }
-      return count;
+      return { synced: count, ...pulled };
     }
 
     async getUserDecks(ownerId) {
@@ -2837,13 +2995,47 @@
         this.user = data.session.user;
         this.profile = data.profile;
         this.updateUI();
-        this.autoSyncDecksToCloud().catch(() => {});
+        this.pullCloudDecksToLocal()
+          .catch(() => {})
+          .finally(() => this.autoSyncDecksToCloud().catch(() => {}));
         this.subscribeToWebPush().catch(() => {});
         try { await this.refreshProfileView(); } catch (_) {}
         try { await this.refreshSocialView(); } catch (_) {}
         return data;
       }
       throw new Error(data.error || 'Giriş yapılamadı.');
+    }
+
+    async changePassword(currentPassword, newPassword, confirmPassword) {
+      if (!this.isCloudConnected()) throw new Error('Şifre değiştirmek için önce giriş yapmalısınız.');
+      if (!currentPassword) throw new Error('Lütfen mevcut şifrenizi girin.');
+      if (!newPassword || newPassword.length < 6) throw new Error('Yeni şifre en az 6 karakter olmalıdır.');
+      if (newPassword !== confirmPassword) throw new Error('Yeni şifreler birbiriyle eşleşmiyor.');
+
+      const data = await this.apiCall('auth/change-password', { currentPassword, newPassword });
+      if (data.ok) {
+        if (data.session && data.session.access_token) {
+          localStorage.setItem(this.sessionKey, JSON.stringify(data.session));
+        }
+        return data;
+      }
+      throw new Error(data.error || 'Şifre güncellenemedi.');
+    }
+
+    async deleteAccount(password) {
+      if (!this.isCloudConnected()) throw new Error('Silinecek aktif bir bulut hesabı bulunamadı.');
+      if (!password) throw new Error('Onay için mevcut şifrenizi girin.');
+
+      const data = await this.apiCall('auth/delete', { password });
+      if (data.ok) {
+        localStorage.removeItem(this.sessionKey);
+        localStorage.removeItem(this.profileKey);
+        localStorage.removeItem('wortcoach_privacy_consent');
+        this.user = null;
+        this.profile = null;
+        return data;
+      }
+      throw new Error(data.error || 'Hesap silinemedi.');
     }
 
     async signOut() {
@@ -3369,19 +3561,25 @@
         if (window.wmApp && window.wmApp.showToast) window.wmApp.showToast('Deste gizliliği güncellendi ve bulutla eşitlendi.');
       });
 
-      // 7. Tüm Desteleri Buluta Senkronize Et Butonu
+      // 7. Tüm Desteleri Bulutla Çift Yönlü Eşitle Butonu
       $('btn-sync-all-decks-cloud')?.addEventListener('click', async () => {
         const btn = $('btn-sync-all-decks-cloud');
         btn.disabled = true;
-        btn.textContent = 'Senkronize Ediliyor...';
+        btn.textContent = 'Eşitleniyor...';
         try {
-          const count = await this.syncAllDecksToCloud();
-          if (window.wmApp && window.wmApp.showToast) window.wmApp.showToast(`${count} deste bulutla senkronize edildi.`);
+          const result = await this.syncAllDecksToCloud();
+          const syncedCount = typeof result === 'number' ? result : (result.synced || 0);
+          const importedCount = (result && result.importedDecks) ? result.importedDecks : 0;
+          const srsCount = (result && result.updatedSrs) ? result.updatedSrs : 0;
+          const parts = [`${syncedCount} deste buluta gönderildi`];
+          if (importedCount > 0) parts.push(`${importedCount} deste indirildi`);
+          if (srsCount > 0) parts.push(`${srsCount} kart ilerlemesi güncellendi`);
+          if (window.wmApp && window.wmApp.showToast) window.wmApp.showToast(parts.join(', ') + '.');
         } catch (err) {
           alert('Hata: ' + err.message);
         } finally {
           btn.disabled = false;
-          btn.textContent = 'Destelerimi Buluta Senkronize Et';
+          btn.textContent = 'Destelerimi Bulutla Eşitle (Çift Yönlü)';
         }
       });
 
@@ -3986,6 +4184,67 @@
       $('btn-open-settings-privacy')?.addEventListener('click', () => openPrivacyModal(true));
       $('btn-close-privacy-modal')?.addEventListener('click', closePrivacyModal);
       $('btn-privacy-dismiss')?.addEventListener('click', closePrivacyModal);
+
+      // 17. Şifre Değiştir & Hesabı Kalıcı Sil Modalları (E-posta gerektirmez)
+      $('btn-open-change-password')?.addEventListener('click', () => {
+        $('change-pwd-current') && ($('change-pwd-current').value = '');
+        $('change-pwd-new') && ($('change-pwd-new').value = '');
+        $('change-pwd-confirm') && ($('change-pwd-confirm').value = '');
+        $('change-pwd-error')?.classList.add('hidden');
+        $('modal-change-password')?.classList.remove('hidden');
+      });
+      $('btn-close-change-password')?.addEventListener('click', () => {
+        $('modal-change-password')?.classList.add('hidden');
+      });
+      $('btn-submit-change-password')?.addEventListener('click', async () => {
+        const cur = $('change-pwd-current')?.value || '';
+        const next = $('change-pwd-new')?.value || '';
+        const conf = $('change-pwd-confirm')?.value || '';
+        const errEl = $('change-pwd-error');
+        const btn = $('btn-submit-change-password');
+        if (errEl) errEl.classList.add('hidden');
+        try {
+          if (btn) { btn.disabled = true; btn.textContent = 'Güncelleniyor...'; }
+          await this.changePassword(cur, next, conf);
+          $('modal-change-password')?.classList.add('hidden');
+          if (window.wmApp && window.wmApp.showToast) window.wmApp.showToast('Şifreniz başarıyla güncellendi.');
+        } catch (err) {
+          if (errEl) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = 'Şifreyi Güncelle'; }
+        }
+      });
+
+      $('btn-open-delete-account')?.addEventListener('click', () => {
+        $('delete-account-password') && ($('delete-account-password').value = '');
+        $('delete-account-error')?.classList.add('hidden');
+        $('modal-delete-account')?.classList.remove('hidden');
+      });
+      $('btn-close-delete-account')?.addEventListener('click', () => {
+        $('modal-delete-account')?.classList.add('hidden');
+      });
+      $('btn-submit-delete-account')?.addEventListener('click', async () => {
+        const pwd = $('delete-account-password')?.value || '';
+        const errEl = $('delete-account-error');
+        const btn = $('btn-submit-delete-account');
+        if (errEl) errEl.classList.add('hidden');
+        if (!pwd) {
+          if (errEl) { errEl.textContent = 'Lütfen onay için mevcut şifrenizi girin.'; errEl.classList.remove('hidden'); }
+          return;
+        }
+        if (!confirm('Bulut hesabınız ve tüm bulut kayıtlarınız kalıcı olarak silinecek. Emin misiniz?')) return;
+        try {
+          if (btn) { btn.disabled = true; btn.textContent = 'Hesap Siliniyor...'; }
+          await this.deleteAccount(pwd);
+          $('modal-delete-account')?.classList.add('hidden');
+          if (window.wmApp && window.wmApp.showToast) window.wmApp.showToast('Bulut hesabınız kalıcı olarak silindi.');
+          setTimeout(() => window.location.reload(), 600);
+        } catch (err) {
+          if (errEl) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = 'Hesabımı Kalıcı Olarak Sil'; }
+        }
+      });
       $('btn-privacy-accept')?.addEventListener('click', () => {
         const cb = $('auth-reg-consent');
         if (cb) cb.checked = true;

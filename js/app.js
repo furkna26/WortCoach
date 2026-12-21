@@ -142,7 +142,7 @@ class WortCoachApp {
 
   registerServiceWorker() {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=3.10.2').then((reg) => {
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
         reg.update();
         if (reg.waiting) {
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -399,7 +399,7 @@ class WortCoachApp {
       try {
         savedTab = localStorage.getItem('wm_active_tab') || 'tab-home';
       } catch (_) {}
-      const tabToRoute = this.getTabToRouteMap();
+      const tabToRoute = this.getTabRouteMap();
       const initialRoute = tabToRoute[savedTab] || '/sozluk';
       this.pushRoute(initialRoute, {}, true);
     }
